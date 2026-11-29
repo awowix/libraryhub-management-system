@@ -136,8 +136,8 @@ namespace LibraryHub
             AddMenuHeader("Библиотека");
             AddMenuButton("Каталог книг", "Книги");
             AddMenuButton("Читатели", "Читатели");
-            AddMenuButton("Выдача и возврат", "Выдача и возврат");
             AddMenuButton("Книжный фонд", "Книжный фонд");
+            AddMenuButton("Обслуживание", "Выдача и возврат");
 
             AddMenuHeader("Управление");
             AddMenuButton("Отчёты", "Отчёты");

@@ -1,770 +1,971 @@
-﻿
-using System;
+﻿using System;
 using System.Data;
 using System.Drawing;
-using System.Text;
 using System.Windows.Forms;
-using Microsoft.Data.SqlClient;
 
 namespace LibraryHub
 {
     public class MovementsForm : UserControl
     {
         private readonly MovementRepository repository = new();
+        private readonly TabControl tabs = new();
 
-        private readonly Color backgroundColor =
-            Color.FromArgb(248, 248, 245);
+        private readonly TextBox readerSearch = new();
+        private readonly TextBox bookSearch = new();
+        private readonly TextBox returnSearch = new();
+        private readonly TextBox journalSearch = new();
 
-        private readonly Color sageColor =
-            Color.FromArgb(85, 119, 101);
+        private readonly Label readerInfo = new();
+        private readonly Label bookInfo = new();
+        private readonly Label readerStats = new();
+        private readonly Label warning = new();
+        private readonly Label issueDate = new();
+        private readonly Label dueDate = new();
+        private readonly Label returnInfo = new();
+        private readonly Label returnDate = new();
 
-        private readonly Color darkColor =
-            Color.FromArgb(41, 59, 49);
+        private readonly ComboBox shelves = new();
+        private readonly ComboBox librarians = new();
+        private readonly ComboBox fineLibrarians = new();
+        private readonly ComboBox journalStatus = new();
 
-        private readonly Color lightSage =
-            Color.FromArgb(229, 237, 229);
+        private readonly NumericUpDown days = new()
+        {
+            Minimum = 1,
+            Maximum = 30,
+            Value = 14
+        };
 
-        private readonly Color selectedSage =
-            Color.FromArgb(177, 205, 185);
+        private readonly NumericUpDown fine = new()
+        {
+            Minimum = 0,
+            Maximum = 922337203685477.58m,
+            DecimalPlaces = 2,
+            ThousandsSeparator = true
+        };
 
-        private readonly Color overdueColor =
-            Color.FromArgb(170, 55, 55);
+        private readonly Button issueButton = new()
+        {
+            Text = "Оформить выдачу",
+            AutoSize = true,
+            Enabled = false
+        };
 
-        private readonly DataGridView movementsTable = new();
-        private readonly TextBox searchBox = new();
-        private readonly ComboBox statusBox = new();
+        private readonly Button returnButton = new()
+        {
+            Text = "Подтвердить возврат",
+            AutoSize = true,
+            Enabled = false
+        };
 
-        private readonly Label activeCount = new();
-        private readonly Label overdueCount = new();
-        private readonly Label returnedCount = new();
-        private readonly Label footer = new();
+        private readonly DataGridView loans = CreateGrid();
+        private readonly DataGridView journal = CreateGrid();
 
-        private readonly Button returnButton = new();
+        private int readerId;
+        private int bookId;
+        private int movementId;
+        private int borrowed;
+        private int overdue;
 
-        private DataTable? movementsData;
-        private bool loading = true;
+        private DateTime serverDate;
+        private string selectedBook = "";
 
         public MovementsForm()
         {
             Dock = DockStyle.Fill;
-            BackColor = backgroundColor;
-            Font = new Font("Segoe UI", 10);
+            tabs.Dock = DockStyle.Fill;
+            Controls.Add(tabs);
 
-            CreateInterface();
+            BuildIssuePage();
+            BuildReturnPage();
+            BuildJournalPage();
 
-            loading = false;
-            LoadMovements();
+            tabs.SelectedIndexChanged += (s, e) => Run(() =>
+            {
+                if (tabs.SelectedIndex == 0)
+                    RefreshIssueDate();
+
+                if (tabs.SelectedIndex == 1)
+                    RefreshReturnDate();
+
+                if (tabs.SelectedIndex == 2)
+                    LoadJournal();
+            });
+
+            Run(() =>
+            {
+                LoadLibrarians();
+                ResetIssue();
+                ResetReturn();
+            });
         }
 
-        private void CreateInterface()
+        // ВЫДАЧА КНИГ
+
+        private void BuildIssuePage()
         {
-            TableLayoutPanel layout = new()
+            var layout = CreatePage("Выдача", 2);
+
+            var readerPanel = CreateLayout();
+            var bookPanel = CreateLayout();
+
+            readerSearch.PlaceholderText =
+                "ФИО, телефон или код читателя";
+
+            bookSearch.PlaceholderText =
+                "Название, автор или код книги";
+
+            AddRow(readerPanel, readerSearch);
+            BindSearch(readerSearch, repository.FindReaders, SelectReader);
+
+            AddRow(readerPanel, readerInfo);
+            AddRow(readerPanel, readerStats);
+            AddRow(readerPanel, warning);
+
+            AddRow(bookPanel, bookSearch);
+            BindSearch(bookSearch, repository.FindBooks, SelectBook);
+
+            AddRow(bookPanel, bookInfo);
+
+            int row = layout.RowCount++;
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+            layout.Controls.Add(Group("Читатель", readerPanel), 0, row);
+            layout.Controls.Add(Group("Книга", bookPanel), 1, row);
+
+            var fields = CreateFields();
+
+            shelves.DropDownStyle = ComboBoxStyle.DropDownList;
+
+            AddField(fields, "Дата выдачи:", issueDate);
+            AddField(fields, "Срок выдачи (дней):", days);
+            AddField(fields, "Вернуть до:", dueDate);
+            AddField(fields, "Стеллаж:", shelves);
+            AddField(fields, "Библиотекарь:", librarians);
+
+            AddRow(fields, Buttons(
+                issueButton,
+                CreateButton("Очистить", ResetIssue)), 2);
+
+            AddRow(layout, Group("Оформление выдачи", fields), 2);
+
+            var loanPanel = CreateLayout();
+
+            AddRow(loanPanel, Buttons(
+                CreateButton("Вернуть выбранную книгу", SelectLoan)));
+
+            AddFillRow(loanPanel, loans);
+            AddFillRow(layout, Group("Книги на руках", loanPanel), 2);
+
+            days.ValueChanged += (s, e) => UpdateDueDate();
+            shelves.SelectedIndexChanged += (s, e) => UpdateIssueButton();
+            librarians.SelectedIndexChanged += (s, e) => UpdateIssueButton();
+
+            issueButton.Click += (s, e) => Run(IssueBook);
+        }
+
+        private void SelectReader(DataRow row)
+        {
+            readerId = Convert.ToInt32(row["id"]);
+
+            readerInfo.Text =
+                $"{row["name"]}\n" +
+                $"Код: {readerId}\n" +
+                $"Телефон: {row["phone"]}";
+
+            LoadReaderLoans();
+        }
+
+        private void SelectBook(DataRow row)
+        {
+            bookId = Convert.ToInt32(row["id"]);
+
+            selectedBook =
+                $"{row["name"]}\n" +
+                $"Автор: {row["author"]}\n" +
+                $"Код: {bookId}";
+
+            LoadShelves();
+        }
+
+        private void LoadReaderLoans()
+        {
+            DataRow row = repository.GetReaderSummary(readerId).Rows[0];
+
+            borrowed = Convert.ToInt32(row["на_руках"]);
+            overdue = Convert.ToInt32(row["просрочено"]);
+
+            readerStats.Text =
+                $"На руках: {borrowed} из 5\n" +
+                $"Просрочено: {overdue}";
+
+            warning.Text = overdue > 0
+                ? "Есть просроченные книги."
+                : borrowed >= 5
+                    ? "Достигнут лимит выдачи."
+                    : "";
+
+            LoadGrid(loans, repository.GetReaderLoans(readerId));
+
+            HideColumn(loans, "Читатель");
+            HideColumn(loans, "Дата возврата");
+
+            UpdateIssueButton();
+        }
+
+        private void LoadShelves()
+        {
+            DataTable data = repository.GetAvailableShelves(bookId);
+
+            BindCombo(shelves, data, "описание", "код_стеллажа");
+
+            shelves.Enabled = data.Rows.Count > 0;
+
+            int total = 0;
+
+            foreach (DataRow row in data.Rows)
+                total += Convert.ToInt32(row["доступное_кол_во"]);
+
+            bookInfo.Text = selectedBook + $"\nДоступно: {total} экз.";
+
+            UpdateIssueButton();
+        }
+
+        private void LoadLibrarians()
+        {
+            DataTable data = repository.GetLibrarians();
+
+            BindCombo(librarians, data,
+                "ФИО", "код_библиотекаря");
+
+            BindCombo(fineLibrarians, data.Copy(),
+                "ФИО", "код_библиотекаря");
+        }
+
+        private void RefreshIssueDate()
+        {
+            serverDate = repository.GetServerDate();
+            issueDate.Text = serverDate.ToString("dd.MM.yyyy");
+
+            UpdateDueDate();
+        }
+
+        private void UpdateDueDate()
+        {
+            dueDate.Text = serverDate.AddDays((int)days.Value)
+                .ToString("dd.MM.yyyy");
+        }
+
+        private void UpdateIssueButton()
+        {
+            issueButton.Enabled =
+                readerId > 0 &&
+                bookId > 0 &&
+                borrowed < 5 &&
+                overdue == 0 &&
+                shelves.SelectedValue is int &&
+                librarians.SelectedValue is int;
+        }
+
+        private void IssueBook()
+        {
+            if (!issueButton.Enabled)
+                return;
+
+            RefreshIssueDate();
+
+            repository.IssueBook(
+                bookId,
+                readerId,
+                (int)librarians.SelectedValue,
+                (int)shelves.SelectedValue,
+                (int)days.Value);
+
+            MessageBox.Show("Книга успешно выдана.");
+
+            ResetBook();
+            LoadReaderLoans();
+        }
+
+        private void ResetBook()
+        {
+            bookId = 0;
+            selectedBook = "";
+
+            bookSearch.Clear();
+            bookInfo.Text = "Книга не выбрана";
+
+            shelves.DataSource = null;
+            shelves.Enabled = false;
+
+            UpdateIssueButton();
+        }
+
+        private void ResetIssue()
+        {
+            readerId = 0;
+            borrowed = 0;
+            overdue = 0;
+
+            readerSearch.Clear();
+            readerInfo.Text = "Читатель не выбран";
+            readerStats.Text = "";
+            warning.Text = "";
+
+            loans.DataSource = null;
+            librarians.SelectedIndex = -1;
+
+            days.Value = 14;
+
+            ResetBook();
+            RefreshIssueDate();
+        }
+
+        private void SelectLoan()
+        {
+            if (loans.SelectedRows.Count == 0)
             {
-                Dock = DockStyle.Fill,
-                ColumnCount = 1,
-                RowCount = 6,
-                Margin = new Padding(0),
-                BackColor = backgroundColor
-            };
-
-            layout.ColumnStyles.Add(
-                new ColumnStyle(SizeType.Percent, 100));
-
-            layout.RowStyles.Add(
-                new RowStyle(SizeType.Absolute, 70));
-
-            layout.RowStyles.Add(
-                new RowStyle(SizeType.Absolute, 100));
-
-            layout.RowStyles.Add(
-                new RowStyle(SizeType.Absolute, 55));
-
-            layout.RowStyles.Add(
-                new RowStyle(SizeType.Absolute, 55));
-
-            layout.RowStyles.Add(
-                new RowStyle(SizeType.Percent, 100));
-
-            layout.RowStyles.Add(
-                new RowStyle(SizeType.Absolute, 40));
-
-            Controls.Add(layout);
-
-            Label title = new()
-            {
-                Text = "Выдача и возврат",
-                Font = new Font(
-                    "Segoe UI", 23, FontStyle.Bold),
-                ForeColor = darkColor,
-                Dock = DockStyle.Fill,
-                TextAlign = ContentAlignment.MiddleLeft
-            };
-
-            layout.Controls.Add(title, 0, 0);
-
-            // Статистика
-
-            TableLayoutPanel statistics = new()
-            {
-                Dock = DockStyle.Fill,
-                ColumnCount = 3,
-                RowCount = 1,
-                Margin = new Padding(0)
-            };
-
-            for (int i = 0; i < 3; i++)
-            {
-                statistics.ColumnStyles.Add(
-                    new ColumnStyle(
-                        SizeType.Percent, 100f / 3));
+                MessageBox.Show("Выберите книгу в таблице.");
+                return;
             }
 
-            statistics.Controls.Add(
-                CreateStatisticCard(
-                    "На руках", activeCount, sageColor),
-                0, 0);
+            int id = Convert.ToInt32(
+                loans.SelectedRows[0].Cells["Код выдачи"].Value);
 
-            statistics.Controls.Add(
-                CreateStatisticCard(
-                    "Просрочено", overdueCount, overdueColor),
-                1, 0);
+            tabs.SelectedIndex = 1;
+            SelectReturn(id);
+        }
 
-            statistics.Controls.Add(
-                CreateStatisticCard(
-                    "Возвращено", returnedCount, darkColor),
-                2, 0);
+        // ВОЗВРАТ КНИГ
 
-            layout.Controls.Add(statistics, 0, 1);
+        private void BuildReturnPage()
+        {
+            var layout = CreatePage("Возврат");
 
-            // Поиск и фильтрация
+            returnSearch.PlaceholderText =
+                "Читатель, книга, автор или код выдачи";
 
-            FlowLayoutPanel searchPanel = new()
+            AddRow(layout, returnSearch);
+
+            BindSearch(returnSearch,
+                search => repository.FindReturns(search),
+                row => SelectReturn(
+                    Convert.ToInt32(row["Код выдачи"])));
+
+            var details = CreateLayout();
+
+            AddRow(details, returnInfo);
+            AddRow(layout, Group("Информация о выдаче", details));
+
+            var fields = CreateFields();
+
+            AddField(fields, "Дата возврата:", returnDate);
+            AddField(fields, "Сумма штрафа (₸):", fine);
+            AddField(fields, "Библиотекарь штрафа:", fineLibrarians);
+
+            AddRow(fields, new Label
             {
-                Dock = DockStyle.Fill,
-                WrapContents = false,
-                Padding = new Padding(0, 8, 0, 0),
-                AutoScroll = true
-            };
+                Text = "Если штраф не начисляется, оставьте сумму 0.",
+                AutoSize = true
+            }, 2);
 
-            searchBox.Width = 280;
-            searchBox.Font = new Font("Segoe UI", 11);
-            searchBox.PlaceholderText =
-                "Название книги, читатель, № выдачи...";
+            AddRow(layout, Group("Оформление возврата", fields));
 
-            searchBox.BorderStyle =
-                BorderStyle.FixedSingle;
+            AddRow(layout, Buttons(
+                returnButton,
+                CreateButton("Очистить", ResetReturn)));
 
-            searchBox.ForeColor = darkColor;
-            searchBox.Margin = new Padding(0, 5, 12, 0);
+            fine.ValueChanged += (s, e) => UpdateReturnButton();
+            fine.TextChanged += (s, e) => UpdateReturnButton();
 
-            searchBox.TextChanged +=
-                (s, e) => ApplyFilters();
+            fineLibrarians.SelectedIndexChanged +=
+                (s, e) => UpdateReturnButton();
 
-            searchPanel.Controls.Add(searchBox);
+            returnButton.Click += (s, e) => Run(ReturnBook);
+        }
 
-            statusBox.Width = 160;
-            statusBox.Font = new Font("Segoe UI", 11);
+        private void SelectReturn(int id)
+        {
+            ResetReturn();
 
-            statusBox.DropDownStyle =
-                ComboBoxStyle.DropDownList;
+            DataTable data = repository.FindReturns("", id);
 
-            statusBox.Margin = new Padding(0, 5, 12, 0);
-
-            statusBox.Items.AddRange(new object[]
+            if (data.Rows.Count == 0)
             {
-                "Все операции",
+                MessageBox.Show("Активная выдача не найдена.");
+                return;
+            }
+
+            DataRow row = data.Rows[0];
+
+            returnInfo.Text =
+                $"Код выдачи: {id}\n" +
+                $"Читатель: {row["Читатель"]}\n" +
+                $"Книга: {row["Книга"]}\n" +
+                $"Библиотекарь выдачи: {row["Библиотекарь"]}\n" +
+                $"Дата выдачи: {row["Дата выдачи"]:dd.MM.yyyy}\n" +
+                $"Вернуть до: {row["Вернуть до"]:dd.MM.yyyy}\n" +
+                $"Статус: {row["Статус"]}\n" +
+                $"Дней просрочки: {row["Дней просрочки"]}\n" +
+                $"Место хранения: {row["Место хранения"]}";
+
+            if (row["Место хранения"] == DBNull.Value)
+            {
+                MessageBox.Show(
+                    "Для выдачи не указано место хранения.");
+
+                return;
+            }
+
+            movementId = id;
+
+            RefreshReturnDate();
+            UpdateReturnButton();
+        }
+
+        private void RefreshReturnDate()
+        {
+            returnDate.Text = repository.GetServerDate()
+                .ToString("dd.MM.yyyy");
+        }
+
+        private bool TryGetFine(out decimal amount)
+        {
+            return decimal.TryParse(fine.Text, out amount)
+                && amount >= fine.Minimum
+                && amount <= fine.Maximum
+                && decimal.Round(amount, 2) == amount;
+        }
+
+        private void UpdateReturnButton()
+        {
+            bool validAmount = TryGetFine(out decimal amount);
+            bool hasFine = validAmount && amount > 0;
+
+            fine.Enabled = movementId > 0;
+
+            fineLibrarians.Enabled =
+                movementId > 0 && hasFine;
+
+            returnButton.Enabled =
+                movementId > 0 &&
+                validAmount &&
+                (!hasFine || fineLibrarians.SelectedValue is int);
+        }
+
+        private void ReturnBook()
+        {
+            if (movementId == 0)
+                return;
+
+            if (!TryGetFine(out decimal amount))
+            {
+                MessageBox.Show("Введите корректную сумму штрафа.");
+                return;
+            }
+
+            int librarianId = 0;
+
+            if (amount > 0)
+            {
+                if (fineLibrarians.SelectedValue is not int id)
+                {
+                    MessageBox.Show("Выберите библиотекаря.");
+                    return;
+                }
+
+                librarianId = id;
+            }
+
+            RefreshReturnDate();
+
+            string message = amount > 0
+                ? $"Подтвердить возврат и штраф {amount:N2} ₸?"
+                : "Подтвердить возврат книги без штрафа?";
+
+            if (MessageBox.Show(
+                message,
+                "Возврат",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question) != DialogResult.Yes)
+            {
+                return;
+            }
+
+            repository.ReturnBook(movementId, librarianId, amount);
+
+            MessageBox.Show(amount > 0
+                ? "Книга возвращена. Штраф начислен."
+                : "Книга успешно возвращена.");
+
+            ResetReturn();
+
+            if (readerId > 0)
+                LoadReaderLoans();
+
+            if (bookId > 0)
+                LoadShelves();
+        }
+
+        private void ResetReturn()
+        {
+            movementId = 0;
+
+            returnSearch.Clear();
+            returnInfo.Text = "Выдача не выбрана";
+
+            fine.Value = 0;
+            fine.Text = 0m.ToString("F2");
+
+            fineLibrarians.SelectedIndex = -1;
+
+            UpdateReturnButton();
+            RefreshReturnDate();
+        }
+
+        // ЖУРНАЛ ОПЕРАЦИЙ
+
+        private void BuildJournalPage()
+        {
+            var layout = CreatePage("Журнал операций");
+
+            journalSearch.PlaceholderText =
+                "Книга, читатель, библиотекарь или код выдачи";
+
+            journalStatus.DropDownStyle = ComboBoxStyle.DropDownList;
+
+            journalStatus.Items.AddRange(new object[]
+            {
+                "Все",
                 "На руках",
                 "Просрочена",
                 "Возвращена"
             });
 
-            statusBox.SelectedIndex = 0;
+            journalStatus.SelectedIndex = 0;
 
-            statusBox.SelectedIndexChanged +=
-                (s, e) => ApplyFilters();
+            AddRow(layout, journalSearch);
 
-            searchPanel.Controls.Add(statusBox);
+            AddRow(layout, Buttons(
+                new Label
+                {
+                    Text = "Статус:",
+                    AutoSize = true,
+                    Margin = new Padding(3, 7, 3, 3)
+                },
+                journalStatus,
+                CreateButton("Обновить", LoadJournal)));
 
-            Button refreshButton = CreateActionButton(
-                "Обновить", 110, lightSage, darkColor);
+            AddFillRow(layout, journal);
 
-            refreshButton.Click +=
-                (s, e) => LoadMovements();
+            journalSearch.TextChanged +=
+                (s, e) => Run(LoadJournal);
 
-            searchPanel.Controls.Add(refreshButton);
-
-            layout.Controls.Add(searchPanel, 0, 2);
-
-            // Кнопки управления
-
-            FlowLayoutPanel actionsPanel = new()
-            {
-                Dock = DockStyle.Fill,
-                WrapContents = false,
-                Padding = new Padding(0, 5, 0, 0)
-            };
-
-            Button issueButton = CreateActionButton(
-                "+ Выдать книгу",
-                170, sageColor, Color.White);
-
-            issueButton.Click += IssueBook;
-
-            actionsPanel.Controls.Add(issueButton);
-
-            returnButton.Text = "Оформить возврат";
-            returnButton.Size = new Size(190, 37);
-            returnButton.BackColor = lightSage;
-            returnButton.ForeColor = darkColor;
-            returnButton.FlatStyle = FlatStyle.Flat;
-            returnButton.FlatAppearance.BorderSize = 0;
-            returnButton.Cursor = Cursors.Hand;
-            returnButton.Margin = new Padding(0, 3, 12, 0);
-            returnButton.Enabled = false;
-
-            returnButton.Click += ReturnBook;
-
-            actionsPanel.Controls.Add(returnButton);
-
-            layout.Controls.Add(actionsPanel, 0, 3);
-
-            // Таблица операций
-
-            ConfigureTable();
-            ConfigureColumns();
-
-            layout.Controls.Add(movementsTable, 0, 4);
-
-            footer.Dock = DockStyle.Fill;
-            footer.ForeColor = Color.Gray;
-            footer.Font = new Font("Segoe UI", 9);
-
-            footer.TextAlign =
-                ContentAlignment.MiddleLeft;
-
-            layout.Controls.Add(footer, 0, 5);
+            journalStatus.SelectedIndexChanged +=
+                (s, e) => Run(LoadJournal);
         }
 
-        private Panel CreateStatisticCard(
-            string text,
-            Label valueLabel,
-            Color valueColor)
+        private void LoadJournal()
         {
-            Panel card = new()
-            {
-                Dock = DockStyle.Fill,
-                BackColor = Color.White,
-                Margin = new Padding(0, 0, 12, 10),
-                Padding = new Padding(15, 10, 15, 10)
-            };
+            string status =
+                journalStatus.SelectedItem?.ToString() ?? "Все";
 
-            Label caption = new()
-            {
-                Text = text,
-                ForeColor = Color.Gray,
-                Font = new Font("Segoe UI", 10),
-                Dock = DockStyle.Top,
-                Height = 25
-            };
-
-            valueLabel.Text = "0";
-            valueLabel.ForeColor = valueColor;
-
-            valueLabel.Font = new Font(
-                "Segoe UI", 23, FontStyle.Bold);
-
-            valueLabel.Dock = DockStyle.Fill;
-
-            valueLabel.TextAlign =
-                ContentAlignment.MiddleLeft;
-
-            card.Controls.Add(valueLabel);
-            card.Controls.Add(caption);
-
-            return card;
+            LoadGrid(journal,
+                repository.SearchMovements(journalSearch.Text, status));
         }
 
-        private Button CreateActionButton(
-            string text,
-            int width,
-            Color background,
-            Color foreground)
+        // ДИНАМИЧЕСКИЙ ПОИСК
+
+        private void BindSearch(
+            TextBox input,
+            Func<string, DataTable> search,
+            Action<DataRow> select)
         {
-            Button button = new()
+            var layout = (TableLayoutPanel)input.Parent;
+
+            var results = new ListBox
             {
-                Text = text,
-                Size = new Size(width, 37),
-                BackColor = background,
-                ForeColor = foreground,
-                FlatStyle = FlatStyle.Flat,
-                Cursor = Cursors.Hand,
-                Margin = new Padding(0, 3, 12, 0),
-                Font = new Font("Segoe UI", 10)
+                DisplayMember = "display",
+                Dock = DockStyle.Fill,
+                IntegralHeight = false,
+                HorizontalScrollbar = true
             };
 
-            button.FlatAppearance.BorderSize = 0;
+            int row = layout.RowCount++;
+            var rowStyle = new RowStyle(SizeType.Absolute, 0);
+
+            layout.RowStyles.Add(rowStyle);
+            layout.Controls.Add(results, 0, row);
+
+            results.Visible = false;
+
+            var timer = new System.Windows.Forms.Timer
+            {
+                Interval = 250
+            };
+
+            void HideResults()
+            {
+                timer.Stop();
+                results.Visible = false;
+                rowStyle.Height = 0;
+                layout.PerformLayout();
+            }
+
+            void SelectResult()
+            {
+                if (results.SelectedItem is not DataRowView item)
+                    return;
+
+                DataRow selected = item.Row;
+
+                HideResults();
+                input.Clear();
+
+                Run(() => select(selected));
+            }
+
+            input.TextChanged += (s, e) =>
+            {
+                HideResults();
+
+                if (!string.IsNullOrWhiteSpace(input.Text))
+                    timer.Start();
+            };
+
+            timer.Tick += (s, e) =>
+            {
+                timer.Stop();
+
+                Run(() =>
+                {
+                    DataTable data = search(input.Text.Trim());
+
+                    results.DataSource = data;
+                    results.SelectedIndex = -1;
+
+                    if (data.Rows.Count == 0)
+                        return;
+
+                    rowStyle.Height =
+                        Math.Min(data.Rows.Count, 5)
+                        * results.ItemHeight + 8;
+
+                    results.Visible = true;
+                    layout.PerformLayout();
+                });
+            };
+
+            results.MouseClick += (s, e) =>
+            {
+                int index = results.IndexFromPoint(e.Location);
+
+                if (index >= 0)
+                {
+                    results.SelectedIndex = index;
+                    SelectResult();
+                }
+            };
+
+            input.KeyDown += (s, e) =>
+            {
+                if (e.KeyCode == Keys.Escape)
+                {
+                    HideResults();
+                    e.SuppressKeyPress = true;
+                    return;
+                }
+
+                if (!results.Visible)
+                    return;
+
+                switch (e.KeyCode)
+                {
+                    case Keys.Down:
+                        results.SelectedIndex = Math.Min(
+                            results.SelectedIndex + 1,
+                            results.Items.Count - 1);
+                        break;
+
+                    case Keys.Up:
+                        results.SelectedIndex = Math.Max(
+                            results.SelectedIndex - 1, 0);
+                        break;
+
+                    case Keys.Enter:
+                        SelectResult();
+                        break;
+
+                    default:
+                        return;
+                }
+
+                e.SuppressKeyPress = true;
+            };
+
+            results.KeyDown += (s, e) =>
+            {
+                if (e.KeyCode == Keys.Enter)
+                {
+                    SelectResult();
+                    e.SuppressKeyPress = true;
+                }
+                else if (e.KeyCode == Keys.Escape)
+                {
+                    HideResults();
+                    input.Focus();
+                    e.SuppressKeyPress = true;
+                }
+            };
+
+            input.Disposed += (s, e) => timer.Dispose();
+        }
+
+        // ОБЩИЕ МЕТОДЫ ИНТЕРФЕЙСА
+
+        private TableLayoutPanel CreatePage(
+            string title, int columns = 1)
+        {
+            var page = new TabPage(title);
+            var layout = CreateLayout(columns);
+
+            layout.AutoScroll = true;
+
+            page.Controls.Add(layout);
+            tabs.TabPages.Add(page);
+
+            return layout;
+        }
+
+        private static TableLayoutPanel CreateLayout(int columns = 1)
+        {
+            var layout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = columns,
+                RowCount = 0,
+                Padding = new Padding(6),
+                GrowStyle = TableLayoutPanelGrowStyle.AddRows
+            };
+
+            for (int i = 0; i < columns; i++)
+            {
+                layout.ColumnStyles.Add(
+                    new ColumnStyle(SizeType.Percent, 100f / columns));
+            }
+
+            return layout;
+        }
+
+        private static TableLayoutPanel CreateFields()
+        {
+            var layout = CreateLayout(2);
+
+            layout.ColumnStyles.Clear();
+            layout.ColumnStyles.Add(
+                new ColumnStyle(SizeType.AutoSize));
+
+            layout.ColumnStyles.Add(
+                new ColumnStyle(SizeType.Percent, 100));
+
+            return layout;
+        }
+
+        private static GroupBox Group(string title, Control content)
+        {
+            var group = new GroupBox
+            {
+                Text = title,
+                Dock = DockStyle.Fill,
+                AutoSize = true
+            };
+
+            content.AutoSize = true;
+            group.Controls.Add(content);
+
+            return group;
+        }
+
+        private static void AddRow(
+            TableLayoutPanel layout,
+            Control control,
+            int span = 1)
+        {
+            int row = layout.RowCount++;
+
+            layout.RowStyles.Add(
+                new RowStyle(SizeType.AutoSize));
+
+            if (control is Label label)
+                label.AutoSize = true;
+
+            control.Dock = DockStyle.Fill;
+
+            layout.Controls.Add(control, 0, row);
+            layout.SetColumnSpan(control, span);
+        }
+
+        private static void AddFillRow(
+            TableLayoutPanel layout,
+            Control control,
+            int span = 1)
+        {
+            int row = layout.RowCount++;
+
+            layout.RowStyles.Add(
+                new RowStyle(SizeType.Percent, 100));
+
+            control.Dock = DockStyle.Fill;
+            control.MinimumSize = new Size(0, 160);
+
+            layout.Controls.Add(control, 0, row);
+            layout.SetColumnSpan(control, span);
+        }
+
+        private static void AddField(
+            TableLayoutPanel layout,
+            string title,
+            Control control)
+        {
+            int row = layout.RowCount++;
+
+            layout.RowStyles.Add(
+                new RowStyle(SizeType.AutoSize));
+
+            var label = new Label
+            {
+                Text = title,
+                AutoSize = true,
+                Anchor = AnchorStyles.Left
+            };
+
+            control.Anchor = AnchorStyles.Left;
+
+            if (control is NumericUpDown)
+                control.Width = 160;
+
+            else if (control is ComboBox)
+            {
+                control.Width = 350;
+                control.Anchor =
+                    AnchorStyles.Left | AnchorStyles.Right;
+
+                control.MaximumSize = new Size(350, 0);
+            }
+
+            else if (control is Label value)
+                value.AutoSize = true;
+
+            layout.Controls.Add(label, 0, row);
+            layout.Controls.Add(control, 1, row);
+        }
+
+        private static FlowLayoutPanel Buttons(
+            params Control[] controls)
+        {
+            var panel = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                Dock = DockStyle.Fill,
+                WrapContents = true
+            };
+
+            panel.Controls.AddRange(controls);
+
+            return panel;
+        }
+
+        private static Button CreateButton(string text, Action action)
+        {
+            var button = new Button
+            {
+                Text = text,
+                AutoSize = true
+            };
+
+            button.Click += (s, e) => Run(action);
 
             return button;
         }
 
-        private void ConfigureTable()
+        private static void BindCombo(
+            ComboBox combo,
+            DataTable data,
+            string display,
+            string value)
         {
-            movementsTable.Dock = DockStyle.Fill;
-            movementsTable.BackgroundColor = Color.White;
-            movementsTable.BorderStyle = BorderStyle.None;
-
-            movementsTable.ReadOnly = true;
-            movementsTable.AllowUserToAddRows = false;
-            movementsTable.AllowUserToDeleteRows = false;
-            movementsTable.AllowUserToResizeRows = false;
-            movementsTable.RowHeadersVisible = false;
-            movementsTable.MultiSelect = false;
-
-            movementsTable.AutoGenerateColumns = false;
-
-            movementsTable.SelectionMode =
-                DataGridViewSelectionMode.FullRowSelect;
-
-            movementsTable.AutoSizeColumnsMode =
-                DataGridViewAutoSizeColumnsMode.None;
-
-            movementsTable.ScrollBars = ScrollBars.Both;
-
-            movementsTable.RowTemplate.Height = 42;
-            movementsTable.ColumnHeadersHeight = 48;
-
-            movementsTable.ColumnHeadersHeightSizeMode =
-                DataGridViewColumnHeadersHeightSizeMode
-                    .DisableResizing;
-
-            movementsTable.EnableHeadersVisualStyles = false;
-
-            movementsTable.ColumnHeadersDefaultCellStyle
-                .BackColor = lightSage;
-
-            movementsTable.ColumnHeadersDefaultCellStyle
-                .ForeColor = darkColor;
-
-            movementsTable.ColumnHeadersDefaultCellStyle
-                .Font = new Font(
-                    "Segoe UI", 10, FontStyle.Bold);
-
-            movementsTable.ColumnHeadersDefaultCellStyle
-                .SelectionBackColor = lightSage;
-
-            movementsTable.ColumnHeadersDefaultCellStyle
-                .SelectionForeColor = darkColor;
-
-            movementsTable.DefaultCellStyle.BackColor =
-                Color.White;
-
-            movementsTable.DefaultCellStyle.ForeColor =
-                darkColor;
-
-            movementsTable.DefaultCellStyle.SelectionBackColor =
-                selectedSage;
-
-            movementsTable.DefaultCellStyle.SelectionForeColor =
-                darkColor;
-
-            movementsTable.DefaultCellStyle.Font =
-                new Font("Segoe UI", 10);
-
-            movementsTable.DefaultCellStyle.NullValue = "—";
-
-            movementsTable.GridColor =
-                Color.FromArgb(230, 235, 230);
-
-            movementsTable.CellBorderStyle =
-                DataGridViewCellBorderStyle.SingleHorizontal;
-
-            movementsTable.ColumnHeadersBorderStyle =
-                DataGridViewHeaderBorderStyle.None;
-
-            movementsTable.SelectionChanged +=
-                (s, e) => UpdateReturnButton();
-
-            movementsTable.CellFormatting += FormatCells;
+            combo.DropDownStyle = ComboBoxStyle.DropDownList;
+            combo.DisplayMember = display;
+            combo.ValueMember = value;
+            combo.DataSource = data;
+            combo.SelectedIndex = -1;
         }
 
-        // Явное создание столбцов таблицы
-
-        private void ConfigureColumns()
+        private static DataGridView CreateGrid()
         {
-            movementsTable.AutoGenerateColumns = false;
-            movementsTable.Columns.Clear();
-
-            AddColumn("Код выдачи", "№", 50);
-            AddColumn("Книга", "Книга", 200);
-            AddColumn("Читатель", "Читатель", 180);
-            AddColumn("Статус", "Статус", 120);
-
-            AddColumn(
-                "Дата выдачи", "Дата выдачи", 110, true);
-
-            AddColumn(
-                "Вернуть до", "Вернуть до", 110, true);
-
-            AddColumn(
-                "Дата возврата", "Дата возврата", 110, true);
-
-            AddColumn(
-                "Библиотекарь", "Библиотекарь", 160);
-
-            AddColumn("Стеллаж", "Стеллаж", 85);
-        }
-
-        private void AddColumn(
-            string name,
-            string header,
-            int width,
-            bool isDate = false)
-        {
-            DataGridViewTextBoxColumn column = new()
+            return new DataGridView
             {
-                Name = name,
-                DataPropertyName = name,
-                HeaderText = header,
-                Width = width,
-                MinimumWidth = 40,
-                AutoSizeMode =
-                    DataGridViewAutoSizeColumnMode.None,
+                Dock = DockStyle.Fill,
                 ReadOnly = true,
-                SortMode =
-                    DataGridViewColumnSortMode.Automatic
-            };
+                AllowUserToAddRows = false,
+                AllowUserToDeleteRows = false,
+                RowHeadersVisible = false,
+                MultiSelect = false,
+                SelectionMode =
+                    DataGridViewSelectionMode.FullRowSelect,
 
-            if (isDate)
+                AutoSizeColumnsMode =
+                    DataGridViewAutoSizeColumnsMode.Fill
+            };
+        }
+
+        private static void LoadGrid(
+            DataGridView grid, DataTable data)
+        {
+            grid.DataSource = data;
+
+            foreach (DataGridViewColumn column in grid.Columns)
             {
-                column.DefaultCellStyle.Format =
-                    "dd.MM.yyyy";
+                column.MinimumWidth = 75;
+                column.DefaultCellStyle.NullValue = "—";
+
+                if (column.ValueType == typeof(DateTime))
+                {
+                    column.DefaultCellStyle.Format =
+                        "dd.MM.yyyy";
+                }
+
+                if (column.Name == "Код выдачи")
+                {
+                    column.HeaderText = "№";
+                    column.FillWeight = 45;
+                }
             }
 
-            movementsTable.Columns.Add(column);
+            grid.ClearSelection();
         }
 
-        // Загрузка данных
-
-        private void LoadMovements()
+        private static void HideColumn(
+            DataGridView grid, string name)
         {
-            loading = true;
+            if (grid.Columns.Contains(name))
+                grid.Columns[name].Visible = false;
+        }
 
+        private static void Run(Action action)
+        {
             try
             {
-                movementsData = repository.GetMovements();
-
-                movementsTable.DataSource = null;
-
-                movementsTable.DataSource =
-                    movementsData.DefaultView;
-
-                UpdateStatistics();
-
-                loading = false;
-
-                ApplyFilters();
+                action();
             }
             catch (Exception ex)
             {
-                ShowError(
-                    "Ошибка загрузки операций:\n" +
-                    ex.Message);
-            }
-            finally
-            {
-                loading = false;
-                UpdateReturnButton();
-            }
-        }
-
-        // Обновление статистики
-
-        private void UpdateStatistics()
-        {
-            if (movementsData == null)
-                return;
-
-            int active = 0;
-            int overdue = 0;
-            int returned = 0;
-
-            foreach (DataRow row in movementsData.Rows)
-            {
-                string status =
-                    row["Статус"].ToString() ?? "";
-
-                if (status == "Возвращена")
-                {
-                    returned++;
-                }
-                else
-                {
-                    active++;
-
-                    if (status == "Просрочена")
-                        overdue++;
-                }
-            }
-
-            activeCount.Text = active.ToString();
-            overdueCount.Text = overdue.ToString();
-            returnedCount.Text = returned.ToString();
-        }
-
-        // Поиск и фильтрация
-
-        private void ApplyFilters()
-        {
-            if (loading || movementsData == null)
-                return;
-
-            string search = searchBox.Text.Trim();
-            string filter = "";
-
-            if (!string.IsNullOrWhiteSpace(search))
-            {
-                search = EscapeFilter(search);
-
-                filter =
-                    $"([Книга] LIKE '%{search}%' OR " +
-                    $"[Читатель] LIKE '%{search}%' OR " +
-                    $"[Библиотекарь] LIKE '%{search}%' OR " +
-                    $"CONVERT([Код выдачи], " +
-                    $"'System.String') LIKE '%{search}%')";
-            }
-
-            string status =
-                statusBox.SelectedItem?.ToString() ?? "";
-
-            if (status != "Все операции" &&
-                !string.IsNullOrEmpty(status))
-            {
-                if (filter.Length > 0)
-                    filter += " AND ";
-
-                if (status == "На руках")
-                {
-                    filter +=
-                        "([Статус] = 'На руках' OR " +
-                        "[Статус] = 'Просрочена')";
-                }
-                else
-                {
-                    filter += $"[Статус] = '{status}'";
-                }
-            }
-
-            movementsData.DefaultView.RowFilter = filter;
-
-            footer.Text =
-                $"Найдено операций: " +
-                movementsData.DefaultView.Count;
-
-            movementsTable.ClearSelection();
-
-            UpdateReturnButton();
-        }
-
-        private static string EscapeFilter(string text)
-        {
-            StringBuilder result = new();
-
-            foreach (char symbol in text)
-            {
-                switch (symbol)
-                {
-                    case '\'':
-                        result.Append("''");
-                        break;
-
-                    case '[':
-                        result.Append("[[]");
-                        break;
-
-                    case ']':
-                        result.Append("[]]");
-                        break;
-
-                    case '%':
-                        result.Append("[%]");
-                        break;
-
-                    case '*':
-                        result.Append("[*]");
-                        break;
-
-                    default:
-                        result.Append(symbol);
-                        break;
-                }
-            }
-
-            return result.ToString();
-        }
-
-        // Цветовое выделение статусов
-
-        private void FormatCells(
-            object? sender,
-            DataGridViewCellFormattingEventArgs e)
-        {
-            if (e.RowIndex < 0 || e.ColumnIndex < 0)
-                return;
-
-            if (movementsTable.Columns[e.ColumnIndex].Name
-                != "Статус")
-                return;
-
-            if (e.CellStyle == null)
-                return;
-
-            string status = e.Value?.ToString() ?? "";
-
-            if (status == "Просрочена")
-            {
-                e.CellStyle.ForeColor = overdueColor;
-                e.CellStyle.SelectionForeColor = overdueColor;
-            }
-            else if (status == "Возвращена")
-            {
-                e.CellStyle.ForeColor = sageColor;
-                e.CellStyle.SelectionForeColor = darkColor;
-            }
-            else
-            {
-                e.CellStyle.ForeColor = darkColor;
-                e.CellStyle.SelectionForeColor = darkColor;
-            }
-        }
-
-        // Проверка доступности возврата
-
-        private void UpdateReturnButton()
-        {
-            returnButton.Enabled = false;
-
-            if (loading ||
-                movementsTable.SelectedRows.Count == 0 ||
-                !movementsTable.Columns.Contains("Статус"))
-                return;
-
-            DataGridViewRow row =
-                movementsTable.SelectedRows[0];
-
-            string status =
-                row.Cells["Статус"].Value?.ToString() ?? "";
-
-            returnButton.Enabled =
-                status == "На руках" ||
-                status == "Просрочена";
-        }
-
-        // Выдача книги
-
-        private void IssueBook(object? sender, EventArgs e)
-        {
-            using IssueBookForm form = new();
-
-            if (form.ShowDialog(this) == DialogResult.OK)
-            {
-                LoadMovements();
-            }
-        }
-
-        // Возврат книги
-
-        private void ReturnBook(object? sender, EventArgs e)
-        {
-            if (movementsTable.SelectedRows.Count == 0)
-            {
-                ShowError("Выберите выдачу в таблице.");
-                return;
-            }
-
-            DataGridViewRow row =
-                movementsTable.SelectedRows[0];
-
-            int movementId = Convert.ToInt32(
-                row.Cells["Код выдачи"].Value);
-
-            string bookName =
-                row.Cells["Книга"].Value?.ToString() ?? "";
-
-            string readerName =
-                row.Cells["Читатель"].Value?.ToString() ?? "";
-
-            string status =
-                row.Cells["Статус"].Value?.ToString() ?? "";
-
-            if (status != "На руках" &&
-                status != "Просрочена")
-            {
-                ShowError("Эта выдача уже закрыта.");
-                return;
-            }
-
-            string message =
-                $"Книга: {bookName}\n" +
-                $"Читатель: {readerName}\n";
-
-            if (status == "Просрочена")
-            {
-                message +=
-                    "\nВнимание: срок возврата истёк.\n";
-            }
-
-            message += "\nПодтвердить возврат книги?";
-
-            DialogResult confirmation = MessageBox.Show(
-                message,
-                "Подтверждение возврата",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Question,
-                MessageBoxDefaultButton.Button2);
-
-            if (confirmation != DialogResult.Yes)
-                return;
-
-            returnButton.Enabled = false;
-
-            try
-            {
-                repository.ReturnBook(movementId);
-
                 MessageBox.Show(
-                    "Книга успешно возвращена!",
+                    ex.Message,
                     "LibraryHub",
                     MessageBoxButtons.OK,
-                    MessageBoxIcon.Information);
-
-                LoadMovements();
+                    MessageBoxIcon.Warning);
             }
-            catch (SqlException ex)
-                when (ex.Number >= 50000 &&
-                      ex.Number <= 50011)
-            {
-                ShowError(ex.Message);
-                LoadMovements();
-            }
-            catch (Exception ex)
-            {
-                ShowError(
-                    "Ошибка оформления возврата:\n" +
-                    ex.Message);
-            }
-            finally
-            {
-                UpdateReturnButton();
-            }
-        }
-
-        private void ShowError(string message)
-        {
-            MessageBox.Show(
-                message,
-                "LibraryHub",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Warning);
         }
     }
 }
