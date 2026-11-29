@@ -1,5 +1,4 @@
-﻿
-using System;
+﻿using System;
 using System.Data;
 using System.Drawing;
 using System.Windows.Forms;
@@ -54,6 +53,7 @@ namespace LibraryHub
             Controls.Clear();
 
             TableLayoutPanel mainLayout = new TableLayoutPanel();
+
             mainLayout.Dock = DockStyle.Fill;
             mainLayout.ColumnCount = 2;
             mainLayout.RowCount = 1;
@@ -88,6 +88,7 @@ namespace LibraryHub
         private void CreateSidebar(TableLayoutPanel mainLayout)
         {
             Panel sidebar = new Panel();
+
             sidebar.Dock = DockStyle.Fill;
             sidebar.BackColor = lightSage;
             sidebar.Margin = new Padding(0);
@@ -95,6 +96,7 @@ namespace LibraryHub
             mainLayout.Controls.Add(sidebar, 0, 0);
 
             TableLayoutPanel sidebarLayout = new TableLayoutPanel();
+
             sidebarLayout.Dock = DockStyle.Fill;
             sidebarLayout.ColumnCount = 1;
             sidebarLayout.RowCount = 3;
@@ -112,9 +114,11 @@ namespace LibraryHub
             sidebar.Controls.Add(sidebarLayout);
 
             Label logo = new Label();
+
             logo.Text = "LibraryHub";
             logo.Font = new Font(
                 "Segoe UI", 19, FontStyle.Bold);
+
             logo.ForeColor = darkColor;
             logo.Dock = DockStyle.Fill;
             logo.TextAlign = ContentAlignment.MiddleCenter;
@@ -138,20 +142,23 @@ namespace LibraryHub
             AddMenuButton("Читатели", "Читатели");
             AddMenuButton("Книжный фонд", "Книжный фонд");
             AddMenuButton("Обслуживание", "Выдача и возврат");
+            AddMenuButton("Штрафы", "Штрафы");
 
             AddMenuHeader("Управление");
             AddMenuButton("Отчёты", "Отчёты");
-            AddMenuButton("Сотрудники", "Сотрудники");
 
             Button profileButton = new Button();
+
             profileButton.Text = "Мой профиль";
             profileButton.Dock = DockStyle.Fill;
             profileButton.BackColor = sageColor;
             profileButton.ForeColor = Color.White;
             profileButton.FlatStyle = FlatStyle.Flat;
             profileButton.FlatAppearance.BorderSize = 0;
+
             profileButton.Font = new Font(
                 "Segoe UI", 10, FontStyle.Bold);
+
             profileButton.Cursor = Cursors.Hand;
             profileButton.Margin = new Padding(0, 15, 0, 0);
 
@@ -167,10 +174,13 @@ namespace LibraryHub
         private void AddMenuHeader(string text)
         {
             Label header = new Label();
+
             header.Text = text.ToUpper();
             header.ForeColor = Color.FromArgb(105, 125, 112);
+
             header.Font = new Font(
                 "Segoe UI", 8, FontStyle.Bold);
+
             header.Size = new Size(185, 30);
             header.TextAlign = ContentAlignment.BottomLeft;
             header.Margin = new Padding(12, 10, 0, 8);
@@ -181,6 +191,7 @@ namespace LibraryHub
         private void AddMenuButton(string text, string section)
         {
             Button button = new Button();
+
             button.Text = text;
             button.Size = new Size(195, 43);
             button.Margin = new Padding(0, 0, 0, 7);
@@ -201,30 +212,22 @@ namespace LibraryHub
                 {
                     ShowBooksPage();
                 }
-
                 else if (section == "Читатели")
                 {
-                    contentPanel.Controls.Clear();
-
-                    ReadersForm readersPage = new ReadersForm();
-                    readersPage.Dock = DockStyle.Fill;
-
-                    contentPanel.Controls.Add(readersPage);
+                    ShowPage(new ReadersForm());
                 }
                 else if (section == "Выдача и возврат")
                 {
-                    contentPanel.Controls.Clear();
-
-                    MovementsForm movementsPage = new MovementsForm();
-                    movementsPage.Dock = DockStyle.Fill;
-
-                    contentPanel.Controls.Add(movementsPage);
+                    ShowPage(new MovementsForm());
+                }
+                else if (section == "Книжный фонд")
+                {
+                    ShowPage(new StockForm());
                 }
                 else
                 {
                     ShowPlaceholderPage(section);
                 }
-
             };
 
             sidebarMenu.Controls.Add(button);
@@ -235,12 +238,30 @@ namespace LibraryHub
             }
         }
 
+        private void ShowPage(Control page)
+        {
+            while (contentPanel.Controls.Count > 0)
+            {
+                Control oldPage = contentPanel.Controls[0];
+
+                contentPanel.Controls.Remove(oldPage);
+
+                if (oldPage != booksPage)
+                    oldPage.Dispose();
+            }
+
+            page.Dock = DockStyle.Fill;
+
+            contentPanel.Controls.Add(page);
+        }
+
         private void SetActiveMenu(Button? button)
         {
             if (activeMenuButton != null)
             {
                 activeMenuButton.BackColor = lightSage;
                 activeMenuButton.ForeColor = darkColor;
+
                 activeMenuButton.Font =
                     new Font("Segoe UI", 10);
             }
@@ -251,6 +272,7 @@ namespace LibraryHub
             {
                 activeMenuButton.BackColor = sageColor;
                 activeMenuButton.ForeColor = Color.White;
+
                 activeMenuButton.Font =
                     new Font(
                         "Segoe UI", 10, FontStyle.Bold);
@@ -260,10 +282,12 @@ namespace LibraryHub
         private void CreateBooksPage()
         {
             booksPage = new Panel();
+
             booksPage.Dock = DockStyle.Fill;
             booksPage.BackColor = backgroundColor;
 
             TableLayoutPanel layout = new TableLayoutPanel();
+
             layout.Dock = DockStyle.Fill;
             layout.ColumnCount = 1;
             layout.RowCount = 4;
@@ -284,9 +308,12 @@ namespace LibraryHub
             booksPage.Controls.Add(layout);
 
             Label title = new Label();
+
             title.Text = "Каталог книг";
+
             title.Font = new Font(
                 "Segoe UI", 23, FontStyle.Bold);
+
             title.ForeColor = darkColor;
             title.Dock = DockStyle.Fill;
             title.TextAlign = ContentAlignment.MiddleLeft;
@@ -294,6 +321,7 @@ namespace LibraryHub
             layout.Controls.Add(title, 0, 0);
 
             TableLayoutPanel toolsLayout = new TableLayoutPanel();
+
             toolsLayout.Dock = DockStyle.Fill;
             toolsLayout.ColumnCount = 1;
             toolsLayout.RowCount = 2;
@@ -308,6 +336,7 @@ namespace LibraryHub
             layout.Controls.Add(toolsLayout, 0, 1);
 
             FlowLayoutPanel searchPanel = new FlowLayoutPanel();
+
             searchPanel.Dock = DockStyle.Fill;
             searchPanel.WrapContents = false;
             searchPanel.Padding = new Padding(0, 5, 0, 0);
@@ -315,6 +344,7 @@ namespace LibraryHub
             toolsLayout.Controls.Add(searchPanel, 0, 0);
 
             Label searchLabel = new Label();
+
             searchLabel.Text = "Поиск книги";
             searchLabel.AutoSize = true;
             searchLabel.ForeColor = darkColor;
@@ -337,9 +367,11 @@ namespace LibraryHub
                 "Обновить", 115, lightSage, darkColor);
 
             refreshButton.Click += RefreshBooks;
+
             searchPanel.Controls.Add(refreshButton);
 
             FlowLayoutPanel actionsPanel = new FlowLayoutPanel();
+
             actionsPanel.Dock = DockStyle.Fill;
             actionsPanel.WrapContents = false;
             actionsPanel.Padding = new Padding(0, 5, 0, 0);
@@ -351,6 +383,7 @@ namespace LibraryHub
                 sageColor, Color.White);
 
             addButton.Click += AddBook;
+
             actionsPanel.Controls.Add(addButton);
 
             Button editButton = CreateActionButton(
@@ -358,6 +391,7 @@ namespace LibraryHub
                 lightSage, darkColor);
 
             editButton.Click += EditBook;
+
             actionsPanel.Controls.Add(editButton);
 
             Button deleteButton = CreateActionButton(
@@ -366,14 +400,18 @@ namespace LibraryHub
                 Color.FromArgb(150, 55, 55));
 
             deleteButton.Click += DeleteBook;
+
             actionsPanel.Controls.Add(deleteButton);
 
             ConfigureBooksTable();
+
             layout.Controls.Add(booksTable, 0, 2);
 
             Label footer = new Label();
+
             footer.Text =
                 "LibraryHub | Система управления библиотекой";
+
             footer.ForeColor = Color.Gray;
             footer.Font = new Font("Segoe UI", 9);
             footer.Dock = DockStyle.Fill;
@@ -389,6 +427,7 @@ namespace LibraryHub
             Color foreground)
         {
             Button button = new Button();
+
             button.Text = text;
             button.Size = new Size(width, 37);
             button.BackColor = background;
@@ -445,6 +484,7 @@ namespace LibraryHub
 
             booksTable.DefaultCellStyle.BackColor = Color.White;
             booksTable.DefaultCellStyle.ForeColor = darkColor;
+
             booksTable.DefaultCellStyle.Font =
                 new Font("Segoe UI", 10);
 
@@ -475,34 +515,36 @@ namespace LibraryHub
 
         private void ShowBooksPage()
         {
-            contentPanel.Controls.Clear();
-
             if (booksPage != null)
             {
-                contentPanel.Controls.Add(booksPage);
+                ShowPage(booksPage);
             }
         }
 
         private void ShowPlaceholderPage(string section)
         {
-            contentPanel.Controls.Clear();
-
             Panel page = new Panel();
+
             page.Dock = DockStyle.Fill;
             page.BackColor = backgroundColor;
 
             Label title = new Label();
+
             title.Text = section;
+
             title.Font = new Font(
                 "Segoe UI", 23, FontStyle.Bold);
+
             title.ForeColor = darkColor;
             title.Dock = DockStyle.Top;
             title.Height = 80;
             title.TextAlign = ContentAlignment.MiddleLeft;
 
             Label description = new Label();
+
             description.Text =
                 $"Раздел «{section}» находится в разработке.";
+
             description.Font = new Font("Segoe UI", 11);
             description.ForeColor = Color.Gray;
             description.Dock = DockStyle.Top;
@@ -511,7 +553,7 @@ namespace LibraryHub
             page.Controls.Add(description);
             page.Controls.Add(title);
 
-            contentPanel.Controls.Add(page);
+            ShowPage(page);
         }
 
         private void AddBook(object? sender, EventArgs e)
@@ -533,6 +575,7 @@ namespace LibraryHub
                     "LibraryHub",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
+
                 return;
             }
 
@@ -558,6 +601,7 @@ namespace LibraryHub
                     "LibraryHub",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
+
                 return;
             }
 
