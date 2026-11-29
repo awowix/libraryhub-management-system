@@ -224,6 +224,10 @@ namespace LibraryHub
                 {
                     ShowPage(new StockForm());
                 }
+                else if (section == "Штрафы")
+                {
+                    ShowPage(new FinesForm());
+                }
                 else
                 {
                     ShowPlaceholderPage(section);
