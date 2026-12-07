@@ -225,6 +225,10 @@ namespace LibraryHub
                 {
                     ShowPage(new FinesForm());
                 }
+                else if (section == "Отчёты")
+                {
+                    ShowPage(new ReportsForm());
+                }
                 else
                 {
                     ShowPlaceholderPage(section);
