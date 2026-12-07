@@ -82,7 +82,7 @@ namespace LibraryHub
             mainLayout.Controls.Add(contentPanel, 1, 0);
 
             CreateBooksPage();
-            ShowBooksPage();
+            ShowPage(new MovementsForm());
         }
 
         private void CreateSidebar(TableLayoutPanel mainLayout)
@@ -133,9 +133,6 @@ namespace LibraryHub
             sidebarMenu.Margin = new Padding(0);
 
             sidebarLayout.Controls.Add(sidebarMenu, 0, 1);
-
-            AddMenuHeader("Обзор");
-            AddMenuButton("Главная", "Главная");
 
             AddMenuHeader("Библиотека");
             AddMenuButton("Каталог книг", "Книги");
@@ -236,7 +233,7 @@ namespace LibraryHub
 
             sidebarMenu.Controls.Add(button);
 
-            if (section == "Книги")
+            if (section == "Выдача и возврат")
             {
                 SetActiveMenu(button);
             }
