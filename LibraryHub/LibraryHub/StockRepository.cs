@@ -1,483 +1,305 @@
-﻿using System;
 using System.Data;
 using Microsoft.Data.SqlClient;
 
-namespace LibraryHub
+namespace LibraryHub;
+
+public class StockRepository
 {
-    public class StockRepository
+    public DataTable getbooks(string search, int shelfid)
     {
-        public DataTable GetBooks(string search, int shelfId)
-        {
-            const string sql = """
-                SELECT
-                    k.код_книги AS [Код книги],
-                    k.наименование AS [Название книги],
-                    ISNULL(n.total, 0) AS [Всего],
-                    ISNULL(n.available, 0) AS [Доступно],
-                    d.borrowed AS [На руках],
-                    CASE
-                        WHEN ISNULL(n.total, 0)
-                             - ISNULL(n.available, 0) = d.borrowed
-                        THEN N'Согласовано'
-                        ELSE N'Расхождение'
-                    END AS [Учёт]
-                FROM dbo.Книги k
-                OUTER APPLY
-                (
-                    SELECT
-                        SUM(CONVERT(bigint, общее_кол_во)) AS total,
-                        SUM(CONVERT(bigint, доступное_кол_во)) AS available
-                    FROM dbo.Наличие
-                    WHERE код_книги = k.код_книги
-                ) n
-                OUTER APPLY
-                (
-                    SELECT COUNT_BIG(*) AS borrowed
-                    FROM dbo.Движение
-                    WHERE код_книги = k.код_книги
-                      AND дата_возврата IS NULL
-                ) d
-                WHERE
-                (
-                    k.наименование LIKE @search
-                    OR CONVERT(nvarchar(20), k.код_книги)
-                        LIKE @search
-                    OR EXISTS
-                    (
-                        SELECT 1
-                        FROM dbo.Авторы a
-                        JOIN dbo.ФИО_авторов f
-                            ON f.код_автора = a.код_автора
-                        WHERE a.код_книги = k.код_книги
-                          AND f.ФИО LIKE @search
-                    )
-                )
-                AND
-                (
-                    @shelf = 0
-                    OR EXISTS
-                    (
-                        SELECT 1
-                        FROM dbo.Наличие
-                        WHERE код_книги = k.код_книги
-                          AND код_стеллажа = @shelf
-                          AND общее_кол_во > 0
-                    )
-                )
-                ORDER BY k.наименование, k.код_книги;
-                """;
-
-            return GetTable(sql,
-                new SqlParameter("@search", SqlDbType.NVarChar, -1)
-                {
-                    Value = "%" + search.Trim() + "%"
-                },
-                Int("@shelf", shelfId));
-        }
-
-        public DataTable GetBookStock(int bookId)
-        {
-            const string sql = """
-                SELECT
-                    n.код_стеллажа AS [Код стеллажа],
-                    m.наименование AS [Стеллаж],
-                    m.местонахождение_стеллажа AS [Расположение],
-                    n.общее_кол_во AS [Всего],
-                    n.доступное_кол_во AS [Доступно],
-                    d.borrowed AS [На руках],
-                    n.залоговая_стоимость AS [Залог],
-                    CASE
-                        WHEN n.общее_кол_во >= 0
-                         AND n.доступное_кол_во >= 0
-                         AND n.доступное_кол_во <= n.общее_кол_во
-                         AND CONVERT(bigint, n.общее_кол_во)
-                             - n.доступное_кол_во = d.borrowed
-                        THEN N'Согласовано'
-                        ELSE N'Расхождение'
-                    END AS [Учёт]
-                FROM dbo.Наличие n
-                JOIN dbo.Места_хранения m
-                    ON m.код_стеллажа = n.код_стеллажа
-                OUTER APPLY
-                (
-                    SELECT COUNT_BIG(*) AS borrowed
-                    FROM dbo.Движение d
-                    WHERE d.код_книги = n.код_книги
-                      AND d.код_стеллажа = n.код_стеллажа
-                      AND d.дата_возврата IS NULL
-                ) d
-                WHERE n.код_книги = @book
-                ORDER BY m.наименование;
-                """;
-
-            return GetTable(sql, Int("@book", bookId));
-        }
-
-        public int GetUnassignedLoans(int bookId)
-        {
-            const string sql = """
-                SELECT COUNT(*)
-                FROM dbo.Движение
-                WHERE код_книги = @book
-                  AND дата_возврата IS NULL
-                  AND код_стеллажа IS NULL;
-                """;
-
-            using var connection = Database.CreateConnection();
-            using var command = new SqlCommand(sql, connection);
-
-            command.Parameters.Add(Int("@book", bookId));
-
-            connection.Open();
-
-            return Convert.ToInt32(command.ExecuteScalar());
-        }
-
-        public DataTable GetShelves()
-        {
-            const string sql = """
-                SELECT
-                    код_стеллажа AS [Код стеллажа],
-                    наименование AS [Стеллаж],
-                    местонахождение_стеллажа AS [Расположение]
-                FROM dbo.Места_хранения
-                ORDER BY наименование;
-                """;
-
-            return GetTable(sql);
-        }
-
-        public DataTable GetShelfBooks(int shelfId)
-        {
-            const string sql = """
-                SELECT
-                    k.код_книги AS [Код книги],
-                    k.наименование AS [Название книги],
-                    n.общее_кол_во AS [Всего],
-                    n.доступное_кол_во AS [Доступно],
-                    d.borrowed AS [На руках],
-                    n.залоговая_стоимость AS [Залог]
-                FROM dbo.Наличие n
-                JOIN dbo.Книги k
-                    ON k.код_книги = n.код_книги
-                OUTER APPLY
-                (
-                    SELECT COUNT_BIG(*) AS borrowed
-                    FROM dbo.Движение d
-                    WHERE d.код_книги = n.код_книги
-                      AND d.код_стеллажа = n.код_стеллажа
-                      AND d.дата_возврата IS NULL
-                ) d
-                WHERE n.код_стеллажа = @shelf
-                  AND n.общее_кол_во > 0
-                ORDER BY k.наименование;
-                """;
-
-            return GetTable(sql, Int("@shelf", shelfId));
-        }
-
-        public void Receive(
-            int bookId,
-            int shelfId,
-            int quantity,
-            decimal deposit)
-        {
-            ValidateQuantity(quantity);
-            ValidateDeposit(deposit);
-
-            ExecuteTransaction((connection, transaction) =>
+        const string sql = """
+            select k.код_книги as [Код книги], k.наименование as [Название книги],
+                isnull(n.total, 0) as [Всего], isnull(n.available, 0) as [Доступно], d.borrowed as [На руках],
+                case
+                    when isnull(n.total, 0)
+                         - isnull(n.available, 0) = d.borrowed
+                    then N'Согласовано'
+                    else N'Расхождение'
+                end as [Учёт]
+            from dbo.Книги k
+            outer apply (
+                select sum(convert(bigint, общее_кол_во)) as total,
+                    sum(convert(bigint, доступное_кол_во)) as available
+                from dbo.Наличие
+                where код_книги = k.код_книги ) n
+            outer apply (
+                select count_big(*) as borrowed
+                from dbo.Движение
+                where код_книги = k.код_книги
+                  and дата_возврата is null ) d
+            where ( k.наименование like @search
+                or convert(nvarchar(20), k.код_книги)
+                    like @search
+                or exists (
+                    select 1
+                    from dbo.Авторы a
+                    join dbo.ФИО_авторов f on f.код_автора = a.код_автора
+                    where a.код_книги = k.код_книги
+                      and f.ФИО like @search ) )
+            and ( @shelf = 0
+                or exists (
+                    select 1
+                    from dbo.Наличие
+                    where код_книги = k.код_книги
+                      and код_стеллажа = @shelf
+                      and общее_кол_во > 0 ) )
+            order by k.наименование, k.код_книги;
+            """;
+        return Database.gettable(sql, new SqlParameter("@search", SqlDbType.NVarChar, -1)
             {
-                AddCopies(
-                    connection, transaction,
-                    bookId, shelfId, quantity, deposit);
+                Value = "%" + search.Trim() + "%"
+            }, Database.intparameter("@shelf", shelfid));
+    }
+
+    public DataTable getbookstock(int bookid)
+    {
+        const string sql = """
+            select n.код_стеллажа as [Код стеллажа], m.наименование as [Стеллаж],
+                m.местонахождение_стеллажа as [Расположение], n.общее_кол_во as [Всего],
+                n.доступное_кол_во as [Доступно], d.borrowed as [На руках], n.залоговая_стоимость as [Залог],
+                case
+                    when n.общее_кол_во >= 0
+                     and n.доступное_кол_во >= 0
+                     and n.доступное_кол_во <= n.общее_кол_во
+                     and convert(bigint, n.общее_кол_во)
+                         - n.доступное_кол_во = d.borrowed
+                    then N'Согласовано'
+                    else N'Расхождение'
+                end as [Учёт]
+            from dbo.Наличие n
+            join dbo.Места_хранения m on m.код_стеллажа = n.код_стеллажа
+            outer apply (
+                select count_big(*) as borrowed
+                from dbo.Движение d
+                where d.код_книги = n.код_книги
+                  and d.код_стеллажа = n.код_стеллажа
+                  and d.дата_возврата is null ) d
+            where n.код_книги = @book
+            order by m.наименование;
+            """;
+        return Database.gettable(sql, Database.intparameter("@book", bookid));
+    }
+
+    public int getunassignedloans(int bookid)
+    {
+        const string sql = """
+            select count(*)
+            from dbo.Движение
+            where код_книги = @book
+              and дата_возврата is null
+              and код_стеллажа is null;
+            """;
+        using SqlConnection connection = Database.createconnection();
+        using SqlCommand command = new SqlCommand(sql, connection);
+        command.Parameters.Add(Database.intparameter("@book", bookid));
+        connection.Open();
+        return Convert.ToInt32(command.ExecuteScalar());
+    }
+
+    public DataTable getshelves()
+    {
+        const string sql = """
+            select код_стеллажа as [Код стеллажа], наименование as [Стеллаж],
+                местонахождение_стеллажа as [Расположение]
+            from dbo.Места_хранения
+            order by наименование;
+            """;
+        return Database.gettable(sql);
+    }
+
+    public DataTable getshelfbooks(int shelfid)
+    {
+        const string sql = """
+            select k.код_книги as [Код книги], k.наименование as [Название книги], n.общее_кол_во as [Всего],
+                n.доступное_кол_во as [Доступно], d.borrowed as [На руках], n.залоговая_стоимость as [Залог]
+            from dbo.Наличие n
+            join dbo.Книги k on k.код_книги = n.код_книги
+            outer apply (
+                select count_big(*) as borrowed
+                from dbo.Движение d
+                where d.код_книги = n.код_книги
+                  and d.код_стеллажа = n.код_стеллажа
+                  and d.дата_возврата is null ) d
+            where n.код_стеллажа = @shelf
+              and n.общее_кол_во > 0
+            order by k.наименование;
+            """;
+        return Database.gettable(sql, Database.intparameter("@shelf", shelfid));
+    }
+
+    public void receive(int bookid, int shelfid, int quantity, decimal deposit)
+    {
+        validatequantity(quantity);
+        validatedeposit(deposit);
+        executetransaction((connection, transaction) =>
+        {
+            addcopies(connection, transaction, bookid, shelfid, quantity, deposit);
+        });
+    }
+
+    public void writeoff(int bookid, int shelfid, int quantity)
+    {
+        validatequantity(quantity);
+        executetransaction((connection, transaction) =>
+        {
+            ensureconsistent(connection, transaction, bookid);
+            removecopies(connection, transaction, bookid, shelfid, quantity);
+        });
+    }
+
+    public void transfer(int bookid, int sourceshelf, int targetshelf, int quantity, decimal deposit)
+    {
+        validatequantity(quantity);
+        validatedeposit(deposit);
+        if (sourceshelf == targetshelf)
+        {
+            throw new InvalidOperationException("Исходный и целевой стеллажи должны отличаться.");
+        }
+        executetransaction((connection, transaction) =>
+        {
+            ensureconsistent(connection, transaction, bookid);
+            removecopies(connection, transaction, bookid, sourceshelf, quantity);
+            addcopies(connection, transaction, bookid, targetshelf, quantity, deposit);
+        });
+    }
+
+    private static void addcopies(SqlConnection connection, SqlTransaction transaction, int bookid, int shelfid,
+        int quantity, decimal deposit)
+    {
+        const string sql = """
+            if exists (
+                select 1
+                from dbo.Наличие with (updlock, holdlock)
+                where код_книги = @book
+                  and код_стеллажа = @shelf )
+            begin
+                if exists (
+                    select 1
+                    from dbo.Наличие
+                    where код_книги = @book
+                      and код_стеллажа = @shelf
+                      and ( общее_кол_во < 0
+                          or доступное_кол_во < 0
+                          or доступное_кол_во > общее_кол_во ) )
+                begin
+                    throw 50001, N'Обнаружены некорректные остатки.', 1;
+                end;
+                update dbo.Наличие
+                set общее_кол_во = общее_кол_во + @quantity, доступное_кол_во = доступное_кол_во + @quantity
+                where код_книги = @book
+                  and код_стеллажа = @shelf;
+            end
+            else
+            begin
+                insert into dbo.Наличие ( код_книги, код_стеллажа, общее_кол_во, доступное_кол_во,
+                    залоговая_стоимость )
+                values ( @book, @shelf, @quantity, @quantity, @deposit );
+            end;
+            """;
+        using SqlCommand command = new SqlCommand(sql, connection, transaction);
+        command.Parameters.Add(Database.intparameter("@book", bookid));
+        command.Parameters.Add(Database.intparameter("@shelf", shelfid));
+        command.Parameters.Add(Database.intparameter("@quantity", quantity));
+        command.Parameters.Add(new SqlParameter("@deposit", SqlDbType.Money)
+            {
+                Value = deposit
             });
-        }
+        command.ExecuteNonQuery();
+    }
 
-        public void WriteOff(
-            int bookId,
-            int shelfId,
-            int quantity)
+    private static void removecopies(SqlConnection connection, SqlTransaction transaction, int bookid,
+        int shelfid, int quantity)
+    {
+        const string sql = """
+            update dbo.Наличие
+            set общее_кол_во = общее_кол_во - @quantity, доступное_кол_во = доступное_кол_во - @quantity
+            where код_книги = @book
+              and код_стеллажа = @shelf
+              and доступное_кол_во >= @quantity
+              and общее_кол_во >= доступное_кол_во;
+            if @@rowcount <> 1
+            begin
+                throw 50002, N'Недостаточно доступных экземпляров.', 1;
+            end;
+            """;
+        using SqlCommand command = new SqlCommand(sql, connection, transaction);
+        command.Parameters.Add(Database.intparameter("@book", bookid));
+        command.Parameters.Add(Database.intparameter("@shelf", shelfid));
+        command.Parameters.Add(Database.intparameter("@quantity", quantity));
+        command.ExecuteNonQuery();
+    }
+
+    // сверяем остатки с выдачами перед списанием или перемещением
+    private static void ensureconsistent(SqlConnection connection, SqlTransaction transaction, int bookid)
+    {
+        const string sql = """
+            if exists (
+                select 1
+                from dbo.Движение with (updlock, holdlock)
+                where код_книги = @book
+                  and дата_возврата is null
+                  and код_стеллажа is null )
+            begin
+                throw 50003, N'Есть активные выдачи без стеллажа. Операция недоступна.', 1;
+            end;
+            if exists (
+                select 1
+                from dbo.Наличие n with (updlock, holdlock)
+                outer apply (
+                    select count_big(*) as borrowed
+                    from dbo.Движение d
+                        with (updlock, holdlock)
+                    where d.код_книги = n.код_книги
+                      and d.код_стеллажа = n.код_стеллажа
+                      and d.дата_возврата is null ) d
+                where n.код_книги = @book
+                  and ( n.общее_кол_во < 0
+                      or n.доступное_кол_во < 0
+                      or n.доступное_кол_во > n.общее_кол_во
+                      or convert(bigint, n.общее_кол_во)
+                         - n.доступное_кол_во <> d.borrowed ) )
+            begin
+                throw 50004, N'Остатки не согласованы с активными выдачами.', 1;
+            end;
+            """;
+        using SqlCommand command = new SqlCommand(sql, connection, transaction);
+        command.Parameters.Add(Database.intparameter("@book", bookid));
+        command.ExecuteNonQuery();
+    }
+
+    private static void validatequantity(int quantity)
+    {
+        if (quantity <= 0)
         {
-            ValidateQuantity(quantity);
-
-            ExecuteTransaction((connection, transaction) =>
-            {
-                EnsureConsistent(
-                    connection, transaction, bookId);
-
-                RemoveCopies(
-                    connection, transaction,
-                    bookId, shelfId, quantity);
-            });
-        }
-
-        public void Transfer(
-            int bookId,
-            int sourceShelf,
-            int targetShelf,
-            int quantity,
-            decimal deposit)
-        {
-            ValidateQuantity(quantity);
-            ValidateDeposit(deposit);
-
-            if (sourceShelf == targetShelf)
-            {
-                throw new InvalidOperationException(
-                    "Исходный и целевой стеллажи должны отличаться.");
-            }
-
-            ExecuteTransaction((connection, transaction) =>
-            {
-                EnsureConsistent(
-                    connection, transaction, bookId);
-
-                RemoveCopies(
-                    connection, transaction,
-                    bookId, sourceShelf, quantity);
-
-                AddCopies(
-                    connection, transaction,
-                    bookId, targetShelf, quantity, deposit);
-            });
-        }
-
-        private static void AddCopies(
-            SqlConnection connection,
-            SqlTransaction transaction,
-            int bookId,
-            int shelfId,
-            int quantity,
-            decimal deposit)
-        {
-            const string sql = """
-                IF EXISTS
-                (
-                    SELECT 1
-                    FROM dbo.Наличие WITH (UPDLOCK, HOLDLOCK)
-                    WHERE код_книги = @book
-                      AND код_стеллажа = @shelf
-                )
-                BEGIN
-                    IF EXISTS
-                    (
-                        SELECT 1
-                        FROM dbo.Наличие
-                        WHERE код_книги = @book
-                          AND код_стеллажа = @shelf
-                          AND
-                          (
-                              общее_кол_во < 0
-                              OR доступное_кол_во < 0
-                              OR доступное_кол_во > общее_кол_во
-                          )
-                    )
-                    BEGIN
-                        THROW 50001,
-                            N'Обнаружены некорректные остатки.', 1;
-                    END;
-
-                    UPDATE dbo.Наличие
-                    SET общее_кол_во = общее_кол_во + @quantity,
-                        доступное_кол_во =
-                            доступное_кол_во + @quantity
-                    WHERE код_книги = @book
-                      AND код_стеллажа = @shelf;
-                END
-                ELSE
-                BEGIN
-                    INSERT INTO dbo.Наличие
-                    (
-                        код_книги,
-                        код_стеллажа,
-                        общее_кол_во,
-                        доступное_кол_во,
-                        залоговая_стоимость
-                    )
-                    VALUES
-                    (
-                        @book,
-                        @shelf,
-                        @quantity,
-                        @quantity,
-                        @deposit
-                    );
-                END;
-                """;
-
-            using var command =
-                new SqlCommand(sql, connection, transaction);
-
-            command.Parameters.Add(Int("@book", bookId));
-            command.Parameters.Add(Int("@shelf", shelfId));
-            command.Parameters.Add(Int("@quantity", quantity));
-
-            command.Parameters.Add(
-                new SqlParameter("@deposit", SqlDbType.Money)
-                {
-                    Value = deposit
-                });
-
-            command.ExecuteNonQuery();
-        }
-
-        private static void RemoveCopies(
-            SqlConnection connection,
-            SqlTransaction transaction,
-            int bookId,
-            int shelfId,
-            int quantity)
-        {
-            const string sql = """
-                UPDATE dbo.Наличие
-                SET общее_кол_во = общее_кол_во - @quantity,
-                    доступное_кол_во =
-                        доступное_кол_во - @quantity
-                WHERE код_книги = @book
-                  AND код_стеллажа = @shelf
-                  AND доступное_кол_во >= @quantity
-                  AND общее_кол_во >= доступное_кол_во;
-
-                IF @@ROWCOUNT <> 1
-                BEGIN
-                    THROW 50002,
-                        N'Недостаточно доступных экземпляров.', 1;
-                END;
-                """;
-
-            using var command =
-                new SqlCommand(sql, connection, transaction);
-
-            command.Parameters.Add(Int("@book", bookId));
-            command.Parameters.Add(Int("@shelf", shelfId));
-            command.Parameters.Add(Int("@quantity", quantity));
-
-            command.ExecuteNonQuery();
-        }
-
-        private static void EnsureConsistent(
-            SqlConnection connection,
-            SqlTransaction transaction,
-            int bookId)
-        {
-            const string sql = """
-                IF EXISTS
-                (
-                    SELECT 1
-                    FROM dbo.Движение WITH (UPDLOCK, HOLDLOCK)
-                    WHERE код_книги = @book
-                      AND дата_возврата IS NULL
-                      AND код_стеллажа IS NULL
-                )
-                BEGIN
-                    THROW 50003,
-                        N'Есть активные выдачи без стеллажа. Операция недоступна.', 1;
-                END;
-
-                IF EXISTS
-                (
-                    SELECT 1
-                    FROM dbo.Наличие n WITH (UPDLOCK, HOLDLOCK)
-                    OUTER APPLY
-                    (
-                        SELECT COUNT_BIG(*) AS borrowed
-                        FROM dbo.Движение d
-                            WITH (UPDLOCK, HOLDLOCK)
-                        WHERE d.код_книги = n.код_книги
-                          AND d.код_стеллажа = n.код_стеллажа
-                          AND d.дата_возврата IS NULL
-                    ) d
-                    WHERE n.код_книги = @book
-                      AND
-                      (
-                          n.общее_кол_во < 0
-                          OR n.доступное_кол_во < 0
-                          OR n.доступное_кол_во > n.общее_кол_во
-                          OR CONVERT(bigint, n.общее_кол_во)
-                             - n.доступное_кол_во <> d.borrowed
-                      )
-                )
-                BEGIN
-                    THROW 50004,
-                        N'Остатки не согласованы с активными выдачами.', 1;
-                END;
-                """;
-
-            using var command =
-                new SqlCommand(sql, connection, transaction);
-
-            command.Parameters.Add(Int("@book", bookId));
-
-            command.ExecuteNonQuery();
-        }
-
-        private static void ValidateQuantity(int quantity)
-        {
-            if (quantity <= 0)
-            {
-                throw new ArgumentException(
-                    "Количество должно быть больше нуля.");
-            }
-        }
-
-        private static void ValidateDeposit(decimal deposit)
-        {
-            if (deposit < 0 ||
-                deposit > 922337203685477.58m)
-            {
-                throw new ArgumentException(
-                    "Некорректная залоговая стоимость.");
-            }
-        }
-
-        private static void ExecuteTransaction(
-            Action<SqlConnection, SqlTransaction> action)
-        {
-            using var connection = Database.CreateConnection();
-
-            connection.Open();
-
-            using var transaction = connection.BeginTransaction(
-                IsolationLevel.Serializable);
-
-            try
-            {
-                action(connection, transaction);
-                transaction.Commit();
-            }
-            catch
-            {
-                if (transaction.Connection != null)
-                    transaction.Rollback();
-
-                throw;
-            }
-        }
-
-        private static DataTable GetTable(
-            string sql,
-            params SqlParameter[] parameters)
-        {
-            using var connection = Database.CreateConnection();
-            using var command = new SqlCommand(sql, connection);
-
-            command.Parameters.AddRange(parameters);
-
-            using var adapter = new SqlDataAdapter(command);
-
-            var table = new DataTable();
-
-            adapter.Fill(table);
-
-            return table;
-        }
-
-        private static SqlParameter Int(string name, int value)
-        {
-            return new SqlParameter(name, SqlDbType.Int)
-            {
-                Value = value
-            };
+            throw new ArgumentException("Количество должно быть больше нуля.");
         }
     }
+
+    private static void validatedeposit(decimal deposit)
+    {
+        if (deposit < 0 || deposit > 922337203685477.58m)
+        {
+            throw new ArgumentException("Некорректная залоговая стоимость.");
+        }
+    }
+
+    private static void executetransaction(Action<SqlConnection, SqlTransaction> action)
+    {
+        using SqlConnection connection = Database.createconnection();
+        connection.Open();
+        using SqlTransaction transaction = connection.BeginTransaction(IsolationLevel.Serializable);
+        try
+        {
+            action(connection, transaction);
+            transaction.Commit();
+        }
+        catch
+        {
+            // если операция не прошла, откатываем изменения
+            if (transaction.Connection != null)
+                transaction.Rollback();
+            throw;
+        }
+    }
+
 }

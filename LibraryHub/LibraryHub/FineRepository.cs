@@ -1,437 +1,197 @@
-﻿using System;
 using System.Data;
 using Microsoft.Data.SqlClient;
 
-namespace LibraryHub
+namespace LibraryHub;
+
+public class FineRepository
 {
-    public class FineRepository
+    private const string fineselect = @"
+        select ш.[дата] as [Дата начисления], ч.[код_читателя] as [Код читателя], ч.[ФИО] as [Читатель],
+            ч.[телефон] as [Телефон], ш.[сумма_штрафа] as [Сумма, ₸], б.[ФИО] as [Библиотекарь]";
+
+    private const string finefrom = @"
+        from dbo.[Штраф] ш
+        inner join dbo.[Читатели] ч on ш.[код_читателя] = ч.[код_читателя]
+        inner join dbo.[Библиотекари] б on ш.[код_библиотекаря] = б.[код_библиотекаря]";
+
+    private const string finefilter = @"
+        where ( @exact = N''
+                or ч.[ФИО] like @search escape N'~'
+                or ч.[телефон] like @search escape N'~'
+                or ч.[код_читателя] = try_convert(int, @exact) )
+            and ( @datefrom is null
+                or ш.[дата] >= @datefrom )
+            and ( @dateto is null
+                or ш.[дата] <= @dateto )
+            and ( @librarianid = 0
+                or ш.[код_библиотекаря] = @librarianid )";
+
+    private const string fineorder = @"
+        order by
+            ш.[дата] desc,
+            ч.[ФИО],
+            ш.[код_читателя],
+            ш.[сумма_штрафа] desc,
+            ш.[код_библиотекаря]";
+
+    // поиск читателей
+
+    public DataTable findreaders(string search)
     {
-        private const string FineSelect = @"
-            SELECT
-                ш.[дата] AS [Дата начисления],
-                ч.[код_читателя] AS [Код читателя],
-                ч.[ФИО] AS [Читатель],
-                ч.[телефон] AS [Телефон],
-                ш.[сумма_штрафа] AS [Сумма, ₸],
-                б.[ФИО] AS [Библиотекарь]";
+        const string query = @"
+            select top (10) [код_читателя], [ФИО], [телефон], concat( [ФИО], N' | Код: ', [код_читателя],
+                    N' | ', [телефон] ) as [описание]
+            from dbo.[Читатели]
+            where @exact <> N''
+                and ( [ФИО] like @search escape N'~'
+                    or [телефон] like @search escape N'~'
+                    or [код_читателя] = try_convert(int, @exact) )
+            order by [ФИО], [код_читателя]";
+        return Database.gettable(query, textparameter("@search", pattern(search)),
+            textparameter("@exact", search.Trim()));
+    }
 
-        private const string FineFrom = @"
-            FROM dbo.[Штраф] ш
-            INNER JOIN dbo.[Читатели] ч
-                ON ш.[код_читателя] = ч.[код_читателя]
-            INNER JOIN dbo.[Библиотекари] б
-                ON ш.[код_библиотекаря] =
-                   б.[код_библиотекаря]";
+    // список библиотекарей
 
-        private const string FineFilter = @"
-            WHERE
-                (
-                    @exact = N''
-                    OR ч.[ФИО] LIKE @search ESCAPE N'~'
-                    OR ч.[телефон] LIKE @search ESCAPE N'~'
-                    OR ч.[код_читателя] = TRY_CONVERT(int, @exact)
-                )
-                AND (
-                    @dateFrom IS NULL
-                    OR ш.[дата] >= @dateFrom
-                )
-                AND (
-                    @dateTo IS NULL
-                    OR ш.[дата] <= @dateTo
-                )
-                AND (
-                    @librarianId = 0
-                    OR ш.[код_библиотекаря] = @librarianId
-                )";
+    // просроченные выдачи читателя
 
-        private const string FineOrder = @"
-            ORDER BY
-                ш.[дата] DESC,
-                ч.[ФИО],
-                ш.[код_читателя],
-                ш.[сумма_штрафа] DESC,
-                ш.[код_библиотекаря]";
+    public DataTable getoverdueloans(int readerid)
+    {
+        const string query = @"
+            select д.[код_движения] as [Код выдачи], к.[наименование] as [Книга],
+                д.[дата_выдачи] as [Дата выдачи], д.[на_сколько_дней] as [Срок, дней], dateadd( day,
+                    д.[на_сколько_дней], д.[дата_выдачи] ) as [Вернуть до],
+                д.[дата_возврата] as [Дата возврата], datediff( day, dateadd( day, д.[на_сколько_дней],
+                        д.[дата_выдачи] ), coalesce( д.[дата_возврата], cast(getdate() as date) )
+                ) as [Дней просрочки], case
+                    when д.[дата_возврата] is null
+                        then N'На руках'
+                    else N'Возвращена'
+                end as [Статус]
+            from dbo.[Движение] д
+            inner join dbo.[Книги] к on д.[код_книги] = к.[код_книги]
+            where д.[код_читателя] = @readerid
+                and coalesce( д.[дата_возврата], cast(getdate() as date) ) > dateadd( day,
+                    д.[на_сколько_дней], д.[дата_выдачи] )
+            order by case
+                    when д.[дата_возврата] is null
+                        then 0
+                    else 1
+                end, [Дней просрочки] desc";
+        return Database.gettable(query, Database.intparameter("@readerid", readerid));
+    }
 
-        // Поиск читателей
+    // история штрафов конкретного читателя
 
-        public DataTable FindReaders(string search)
+    public DataTable getreaderfines(int readerid)
+    {
+        const string query = @"
+            select ш.[дата] as [Дата начисления], ш.[сумма_штрафа] as [Сумма, ₸], б.[ФИО] as [Библиотекарь]
+            from dbo.[Штраф] ш
+            inner join dbo.[Библиотекари] б on ш.[код_библиотекаря] = б.[код_библиотекаря]
+            where ш.[код_читателя] = @readerid
+            order by ш.[дата] desc, ш.[сумма_штрафа] desc, ш.[код_библиотекаря]";
+        return Database.gettable(query, Database.intparameter("@readerid", readerid));
+    }
+
+    // постраничная загрузка журнала
+
+    public DataTable getfinespage(string search, DateTime? datefrom, DateTime? dateto, int librarianid,
+        long page, int pagesize)
+    {
+        if (page < 1)
+            throw new ArgumentOutOfRangeException(nameof(page));
+        if (pagesize < 1 || pagesize > 200)
+            throw new ArgumentOutOfRangeException(nameof(pagesize));
+        string query = fineselect + finefrom + finefilter +
+            fineorder + @"
+            offset @offset rows
+            fetch next @pagesize rows only";
+        SqlParameter[] filters = filterparameters(search, datefrom, dateto, librarianid);
+        SqlParameter[] parameters = new SqlParameter[filters.Length + 2];
+        filters.CopyTo(parameters, 0);
+        parameters[filters.Length] = new SqlParameter("@offset", SqlDbType.BigInt) { Value = (page - 1) * pagesize };
+        parameters[filters.Length + 1] = Database.intparameter("@pagesize", pagesize);
+        return Database.gettable(query, parameters);
+    }
+
+    // итоги по всей отфильтрованной выборке
+
+    // считаем итог по всем строкам с этими фильтрами
+    public (long count, decimal total) getfinessummary(string search, DateTime? datefrom, DateTime? dateto,
+        int librarianid)
+    {
+        string query = @"
+            select count_big(*) as [Количество], coalesce( sum(convert(decimal(28, 4), ш.[сумма_штрафа])), 0
+                ) as [Сумма]"
+            + finefrom + finefilter;
+        DataTable table = Database.gettable(query, filterparameters(search, datefrom, dateto, librarianid));
+        return (Convert.ToInt64(table.Rows[0]["Количество"]), Convert.ToDecimal(table.Rows[0]["Сумма"])
+        );
+    }
+
+    // начисление штрафа
+
+    public void addfine(int readerid, int librarianid, decimal amount)
+    {
+        if (readerid <= 0)
+            throw new ArgumentException("Выберите читателя.");
+        if (librarianid <= 0)
+            throw new ArgumentException("Выберите библиотекаря.");
+        if (amount <= 0 || amount > 922337203685477.58m)
         {
-            const string query = @"
-                SELECT TOP (10)
-                    [код_читателя],
-                    [ФИО],
-                    [телефон],
-                    CONCAT(
-                        [ФИО],
-                        N' | Код: ',
-                        [код_читателя],
-                        N' | ',
-                        [телефон]
-                    ) AS [описание]
-                FROM dbo.[Читатели]
-                WHERE @exact <> N''
-                    AND (
-                        [ФИО] LIKE @search ESCAPE N'~'
-                        OR [телефон] LIKE @search ESCAPE N'~'
-                        OR [код_читателя] =
-                            TRY_CONVERT(int, @exact)
-                    )
-                ORDER BY [ФИО], [код_читателя]";
-
-            return GetTable(
-                query,
-                TextParameter("@search", Pattern(search)),
-                TextParameter("@exact", search.Trim()));
+            throw new ArgumentException("Укажите допустимую сумму штрафа.");
         }
+        amount = Math.Round(amount, 2);
+        if (amount <= 0)
+            throw new ArgumentException("Сумма должна быть больше нуля.");
+        const string query = @"
+            insert into dbo.[Штраф] ( [дата], [код_читателя], [сумма_штрафа], [код_библиотекаря] )
+            values ( cast(getdate() as date), @readerid, @amount, @librarianid )";
+        Database.execute(query, Database.intparameter("@readerid", readerid),
+            Database.intparameter("@librarianid", librarianid),
+            new SqlParameter("@amount", SqlDbType.Money) { Value = amount });
+    }
 
-        // Список библиотекарей
+    // дата sql server
 
-        public DataTable GetLibrarians()
+    // общие параметры фильтрации
+
+    private static SqlParameter[] filterparameters(string search, DateTime? datefrom, DateTime? dateto,
+        int librarianid)
+    {
+        return new[]
         {
-            return GetTable(@"
-                SELECT
-                    [код_библиотекаря],
-                    [ФИО]
-                FROM dbo.[Библиотекари]
-                ORDER BY [ФИО]");
-        }
+            textparameter("@search", pattern(search)), textparameter("@exact", search.Trim()),
+            dateparameter("@datefrom", datefrom), dateparameter("@dateto", dateto),
+            Database.intparameter("@librarianid", librarianid)
+        };
+    }
 
-        // Просроченные выдачи читателя
-
-        public DataTable GetOverdueLoans(int readerId)
+    private static SqlParameter textparameter(string name, string value)
+    {
+        return new SqlParameter(name, SqlDbType.NVarChar, -1)
         {
-            const string query = @"
-                SELECT
-                    д.[код_движения] AS [Код выдачи],
-                    к.[наименование] AS [Книга],
-                    д.[дата_выдачи] AS [Дата выдачи],
-                    д.[на_сколько_дней] AS [Срок, дней],
+            Value = value
+        };
+    }
 
-                    DATEADD(
-                        day,
-                        д.[на_сколько_дней],
-                        д.[дата_выдачи]
-                    ) AS [Вернуть до],
-
-                    д.[дата_возврата] AS [Дата возврата],
-
-                    DATEDIFF(
-                        day,
-                        DATEADD(
-                            day,
-                            д.[на_сколько_дней],
-                            д.[дата_выдачи]
-                        ),
-                        COALESCE(
-                            д.[дата_возврата],
-                            CAST(GETDATE() AS date)
-                        )
-                    ) AS [Дней просрочки],
-
-                    CASE
-                        WHEN д.[дата_возврата] IS NULL
-                            THEN N'На руках'
-                        ELSE N'Возвращена'
-                    END AS [Статус]
-
-                FROM dbo.[Движение] д
-
-                INNER JOIN dbo.[Книги] к
-                    ON д.[код_книги] = к.[код_книги]
-
-                WHERE д.[код_читателя] = @readerId
-                    AND COALESCE(
-                        д.[дата_возврата],
-                        CAST(GETDATE() AS date)
-                    ) > DATEADD(
-                        day,
-                        д.[на_сколько_дней],
-                        д.[дата_выдачи]
-                    )
-
-                ORDER BY
-                    CASE
-                        WHEN д.[дата_возврата] IS NULL
-                            THEN 0
-                        ELSE 1
-                    END,
-                    [Дней просрочки] DESC";
-
-            return GetTable(
-                query,
-                IntParameter("@readerId", readerId));
-        }
-
-        // История штрафов конкретного читателя
-
-        public DataTable GetReaderFines(int readerId)
+    private static SqlParameter dateparameter(string name, DateTime? value)
+    {
+        return new SqlParameter(name, SqlDbType.Date)
         {
-            const string query = @"
-                SELECT
-                    ш.[дата] AS [Дата начисления],
-                    ш.[сумма_штрафа] AS [Сумма, ₸],
-                    б.[ФИО] AS [Библиотекарь]
+            Value = value.HasValue
+                ? (object)value.Value.Date
+                : DBNull.Value
+        };
+    }
 
-                FROM dbo.[Штраф] ш
-
-                INNER JOIN dbo.[Библиотекари] б
-                    ON ш.[код_библиотекаря] =
-                       б.[код_библиотекаря]
-
-                WHERE ш.[код_читателя] = @readerId
-
-                ORDER BY
-                    ш.[дата] DESC,
-                    ш.[сумма_штрафа] DESC,
-                    ш.[код_библиотекаря]";
-
-            return GetTable(
-                query,
-                IntParameter("@readerId", readerId));
-        }
-
-        // Полная выборка штрафов.
-        // Сохраняем метод для совместимости.
-
-        public DataTable GetFines(
-            string search,
-            DateTime? dateFrom,
-            DateTime? dateTo,
-            int librarianId)
-        {
-            return GetTable(
-                FineSelect + FineFrom + FineFilter + FineOrder,
-                FilterParameters(
-                    search, dateFrom, dateTo, librarianId));
-        }
-
-        // Постраничная загрузка журнала
-
-        public DataTable GetFinesPage(
-            string search,
-            DateTime? dateFrom,
-            DateTime? dateTo,
-            int librarianId,
-            long page,
-            int pageSize)
-        {
-            if (page < 1)
-                throw new ArgumentOutOfRangeException(nameof(page));
-
-            if (pageSize < 1 || pageSize > 200)
-                throw new ArgumentOutOfRangeException(nameof(pageSize));
-
-            string query =
-                FineSelect +
-                FineFrom +
-                FineFilter +
-                FineOrder + @"
-                OFFSET @offset ROWS
-                FETCH NEXT @pageSize ROWS ONLY";
-
-            using SqlConnection connection =
-                Database.CreateConnection();
-
-            using SqlCommand command =
-                new SqlCommand(query, connection);
-
-            command.Parameters.AddRange(
-                FilterParameters(
-                    search, dateFrom, dateTo, librarianId));
-
-            command.Parameters.Add(
-                "@offset", SqlDbType.BigInt).Value =
-                (page - 1) * pageSize;
-
-            command.Parameters.Add(
-                "@pageSize", SqlDbType.Int).Value = pageSize;
-
-            using SqlDataAdapter adapter =
-                new SqlDataAdapter(command);
-
-            DataTable table = new();
-
-            adapter.Fill(table);
-
-            return table;
-        }
-
-        // Итоги по всей отфильтрованной выборке
-
-        public (long Count, decimal Total) GetFinesSummary(
-            string search,
-            DateTime? dateFrom,
-            DateTime? dateTo,
-            int librarianId)
-        {
-            string query = @"
-                SELECT
-                    COUNT_BIG(*) AS [Количество],
-                    COALESCE(
-                        SUM(CONVERT(decimal(28, 4),
-                            ш.[сумма_штрафа])),
-                        0
-                    ) AS [Сумма]"
-                + FineFrom + FineFilter;
-
-            DataTable table = GetTable(
-                query,
-                FilterParameters(
-                    search, dateFrom, dateTo, librarianId));
-
-            return (
-                Convert.ToInt64(table.Rows[0]["Количество"]),
-                Convert.ToDecimal(table.Rows[0]["Сумма"])
-            );
-        }
-
-        // Начисление штрафа
-
-        public void AddFine(
-            int readerId,
-            int librarianId,
-            decimal amount)
-        {
-            if (readerId <= 0)
-                throw new ArgumentException("Выберите читателя.");
-
-            if (librarianId <= 0)
-                throw new ArgumentException("Выберите библиотекаря.");
-
-            if (amount <= 0 ||
-                amount > 922337203685477.58m)
-            {
-                throw new ArgumentException(
-                    "Укажите допустимую сумму штрафа.");
-            }
-
-            amount = Math.Round(amount, 2);
-
-            if (amount <= 0)
-                throw new ArgumentException(
-                    "Сумма должна быть больше нуля.");
-
-            const string query = @"
-                INSERT INTO dbo.[Штраф]
-                (
-                    [дата],
-                    [код_читателя],
-                    [сумма_штрафа],
-                    [код_библиотекаря]
-                )
-                VALUES
-                (
-                    CAST(GETDATE() AS date),
-                    @readerId,
-                    @amount,
-                    @librarianId
-                )";
-
-            using SqlConnection connection =
-                Database.CreateConnection();
-
-            using SqlCommand command =
-                new SqlCommand(query, connection);
-
-            command.Parameters.Add(
-                "@readerId", SqlDbType.Int).Value = readerId;
-
-            command.Parameters.Add(
-                "@librarianId", SqlDbType.Int).Value = librarianId;
-
-            command.Parameters.Add(
-                "@amount", SqlDbType.Money).Value = amount;
-
-            connection.Open();
-            command.ExecuteNonQuery();
-        }
-
-        // Дата SQL Server
-
-        public DateTime GetServerDate()
-        {
-            DataTable table = GetTable(
-                "SELECT CAST(GETDATE() AS date)");
-
-            return Convert.ToDateTime(table.Rows[0][0]);
-        }
-
-        // Общие параметры фильтрации
-
-        private static SqlParameter[] FilterParameters(
-            string search,
-            DateTime? dateFrom,
-            DateTime? dateTo,
-            int librarianId)
-        {
-            return new[]
-            {
-                TextParameter("@search", Pattern(search)),
-                TextParameter("@exact", search.Trim()),
-                DateParameter("@dateFrom", dateFrom),
-                DateParameter("@dateTo", dateTo),
-                IntParameter("@librarianId", librarianId)
-            };
-        }
-
-        private DataTable GetTable(
-            string query,
-            params SqlParameter[] parameters)
-        {
-            using SqlConnection connection =
-                Database.CreateConnection();
-
-            using SqlCommand command =
-                new SqlCommand(query, connection);
-
-            command.Parameters.AddRange(parameters);
-
-            using SqlDataAdapter adapter =
-                new SqlDataAdapter(command);
-
-            DataTable table = new();
-
-            adapter.Fill(table);
-
-            return table;
-        }
-
-        private static SqlParameter IntParameter(
-            string name, int value)
-        {
-            return new SqlParameter(name, SqlDbType.Int)
-            {
-                Value = value
-            };
-        }
-
-        private static SqlParameter TextParameter(
-            string name, string value)
-        {
-            return new SqlParameter(name, SqlDbType.NVarChar, -1)
-            {
-                Value = value
-            };
-        }
-
-        private static SqlParameter DateParameter(
-            string name, DateTime? value)
-        {
-            return new SqlParameter(name, SqlDbType.Date)
-            {
-                Value = value.HasValue
-                    ? (object)value.Value.Date
-                    : DBNull.Value
-            };
-        }
-
-        private static string Pattern(string value)
-        {
-            return "%" + value.Trim()
-                .Replace("~", "~~")
-                .Replace("%", "~%")
-                .Replace("_", "~_")
-                .Replace("[", "~[") + "%";
-        }
+    private static string pattern(string value)
+    {
+        return "%" + value.Trim()
+            .Replace("~", "~~")
+            .Replace("%", "~%")
+            .Replace("_", "~_")
+            .Replace("[", "~[") + "%";
     }
 }

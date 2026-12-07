@@ -1,266 +1,96 @@
-﻿
-using System;
 using System.Data;
 using Microsoft.Data.SqlClient;
 
-namespace LibraryHub
+namespace LibraryHub;
+
+public class ReaderRepository
 {
-    public class ReaderRepository
+    private const string readers = @"
+            select [код_читателя] as [Код], [ФИО], [телефон] as [Телефон], [адрес_проживания] as [Адрес],
+                [дата_рождения] as [Дата рождения], [пол] as [Пол],
+                [место_работы_учебы] as [Место работы/учёбы], [профессия] as [Профессия]
+            from [Читатели]";
+
+    // ищем читателя по фио или телефону
+    public DataTable getreaders(string search)
     {
-        private readonly string connectionString =
-            "Server=sheelpek;" +
-            "Database=biblioteka;" +
-            "Integrated Security=True;" +
-            "Encrypt=True;" +
-            "TrustServerCertificate=True;";
-
-        // Получение списка читателей и поиск
-        public DataTable GetReaders(string search)
+        const string query = readers + @"
+            where [ФИО] like @search
+               or [телефон] like @search
+            order by [код_читателя] asc";
+        SqlParameter parameter = new SqlParameter("@search", SqlDbType.NVarChar, 250)
         {
-            using SqlConnection connection =
-                new SqlConnection(connectionString);
+            Value = "%" + search.Trim() + "%"
+        };
+        return Database.gettable(query, parameter);
+    }
 
-            string query = @"
-                SELECT
-                    [код_читателя] AS [Код],
-                    [ФИО],
-                    [телефон] AS [Телефон],
-                    [адрес_проживания] AS [Адрес],
-                    [дата_рождения] AS [Дата рождения],
-                    [пол] AS [Пол],
-                    [место_работы_учебы] AS [Место работы/учёбы],
-                    [профессия] AS [Профессия]
-                FROM [Читатели]
-                WHERE [ФИО] LIKE @search
-                   OR [телефон] LIKE @search
-                ORDER BY [код_читателя] ASC";
+    public DataRow? getreaderbyid(int readerid)
+    {
+        DataTable table = Database.gettable(readers + @"
+            where [код_читателя] = @readerid",
+            Database.intparameter("@readerid", readerid));
+        return table.Rows.Count == 0 ? null : table.Rows[0];
+    }
 
-            using SqlCommand command =
-                new SqlCommand(query, connection);
+    public int addreader(string fullname, string? phone, string? address, DateTime? birthdate,
+        string? gender, string? workplace, string? profession)
+    {
+        const string query = @"
+            insert into [Читатели] ( [ФИО], [телефон], [адрес_проживания], [дата_рождения], [пол],
+                [место_работы_учебы], [профессия] )
+            values ( @fullname, @phone, @address, @birthdate, @gender, @workplace, @profession )";
+        return savereader(query, null, fullname, phone, address, birthdate, gender, workplace, profession);
+    }
 
-            command.Parameters.Add(
-                "@search", SqlDbType.NVarChar, 250)
-                .Value = "%" + search.Trim() + "%";
+    public int updatereader(int readerid, string fullname, string? phone, string? address,
+        DateTime? birthdate, string? gender, string? workplace, string? profession)
+    {
+        const string query = @"
+            update [Читатели]
+            set [ФИО] = @fullname, [телефон] = @phone, [адрес_проживания] = @address,
+                [дата_рождения] = @birthdate, [пол] = @gender, [место_работы_учебы] = @workplace,
+                [профессия] = @profession
+            where [код_читателя] = @readerid";
+        return savereader(query, readerid, fullname, phone, address, birthdate, gender, workplace, profession);
+    }
 
-            using SqlDataAdapter adapter =
-                new SqlDataAdapter(command);
+    // для добавления и изменения поля имеют одинаковые типы и длину
+    private static int savereader(string query, int? readerid, string fullname, string? phone, string? address,
+        DateTime? birthdate, string? gender, string? workplace, string? profession)
+    {
+        using SqlConnection connection = Database.createconnection();
+        using SqlCommand command = new SqlCommand(query, connection);
+        if (readerid.HasValue)
+            command.Parameters.Add("@readerid", SqlDbType.Int).Value = readerid.Value;
+        command.Parameters.Add("@fullname", SqlDbType.NVarChar, 100).Value = fullname.Trim();
+        command.Parameters.Add("@phone", SqlDbType.VarChar, 20).Value = dbtext(phone);
+        command.Parameters.Add("@address", SqlDbType.NVarChar, 200).Value = dbtext(address);
+        command.Parameters.Add("@birthdate", SqlDbType.Date).Value = birthdate.HasValue ? birthdate.Value.Date : DBNull.Value;
+        command.Parameters.Add("@gender", SqlDbType.NVarChar, 10).Value = dbtext(gender);
+        command.Parameters.Add("@workplace", SqlDbType.NVarChar, 150).Value = dbtext(workplace);
+        command.Parameters.Add("@profession", SqlDbType.NVarChar, 100).Value = dbtext(profession);
+        connection.Open();
+        return command.ExecuteNonQuery();
+    }
 
-            DataTable table = new DataTable();
-            adapter.Fill(table);
+    private static object dbtext(string? value)
+    {
+        return string.IsNullOrWhiteSpace(value) ? DBNull.Value : value.Trim();
+    }
 
-            return table;
-        }
-
-        // Получение одного читателя по коду
-        public DataRow? GetReaderById(int readerId)
-        {
-            using SqlConnection connection =
-                new SqlConnection(connectionString);
-
-            string query = @"
-                SELECT
-                    [код_читателя] AS [Код],
-                    [ФИО],
-                    [телефон] AS [Телефон],
-                    [адрес_проживания] AS [Адрес],
-                    [дата_рождения] AS [Дата рождения],
-                    [пол] AS [Пол],
-                    [место_работы_учебы] AS [Место работы/учёбы],
-                    [профессия] AS [Профессия]
-                FROM [Читатели]
-                WHERE [код_читателя] = @readerId";
-
-            using SqlCommand command =
-                new SqlCommand(query, connection);
-
-            command.Parameters.Add(
-                "@readerId", SqlDbType.Int).Value = readerId;
-
-            using SqlDataAdapter adapter =
-                new SqlDataAdapter(command);
-
-            DataTable table = new DataTable();
-            adapter.Fill(table);
-
-            return table.Rows.Count > 0
-                ? table.Rows[0]
-                : null;
-        }
-
-        // Добавление нового читателя
-        public int AddReader(
-            string fullName,
-            string? phone,
-            string? address,
-            DateTime? birthDate,
-            string? gender,
-            string? workplace,
-            string? profession)
-        {
-            using SqlConnection connection =
-                new SqlConnection(connectionString);
-
-            string query = @"
-                INSERT INTO [Читатели]
-                (
-                    [ФИО],
-                    [телефон],
-                    [адрес_проживания],
-                    [дата_рождения],
-                    [пол],
-                    [место_работы_учебы],
-                    [профессия]
-                )
-                VALUES
-                (
-                    @fullName,
-                    @phone,
-                    @address,
-                    @birthDate,
-                    @gender,
-                    @workplace,
-                    @profession
-                )";
-
-            using SqlCommand command =
-                new SqlCommand(query, connection);
-
-            AddReaderParameters(
-                command,
-                fullName,
-                phone,
-                address,
-                birthDate,
-                gender,
-                workplace,
-                profession);
-
-            connection.Open();
-            return command.ExecuteNonQuery();
-        }
-
-        // Редактирование существующего читателя
-        public int UpdateReader(
-            int readerId,
-            string fullName,
-            string? phone,
-            string? address,
-            DateTime? birthDate,
-            string? gender,
-            string? workplace,
-            string? profession)
-        {
-            using SqlConnection connection =
-                new SqlConnection(connectionString);
-
-            string query = @"
-                UPDATE [Читатели]
-                SET
-                    [ФИО] = @fullName,
-                    [телефон] = @phone,
-                    [адрес_проживания] = @address,
-                    [дата_рождения] = @birthDate,
-                    [пол] = @gender,
-                    [место_работы_учебы] = @workplace,
-                    [профессия] = @profession
-                WHERE [код_читателя] = @readerId";
-
-            using SqlCommand command =
-                new SqlCommand(query, connection);
-
-            command.Parameters.Add(
-                "@readerId", SqlDbType.Int).Value = readerId;
-
-            AddReaderParameters(
-                command,
-                fullName,
-                phone,
-                address,
-                birthDate,
-                gender,
-                workplace,
-                profession);
-
-            connection.Open();
-            return command.ExecuteNonQuery();
-        }
-
-        // Общие параметры для INSERT и UPDATE
-        private void AddReaderParameters(
-            SqlCommand command,
-            string fullName,
-            string? phone,
-            string? address,
-            DateTime? birthDate,
-            string? gender,
-            string? workplace,
-            string? profession)
-        {
-            command.Parameters.Add(
-                "@fullName", SqlDbType.NVarChar, 100)
-                .Value = fullName.Trim();
-
-            command.Parameters.Add(
-                "@phone", SqlDbType.VarChar, 20)
-                .Value = DbText(phone);
-
-            command.Parameters.Add(
-                "@address", SqlDbType.NVarChar, 200)
-                .Value = DbText(address);
-
-            command.Parameters.Add(
-                "@birthDate", SqlDbType.Date)
-                .Value = birthDate.HasValue
-                    ? (object)birthDate.Value.Date
-                    : DBNull.Value;
-
-            command.Parameters.Add(
-                "@gender", SqlDbType.NVarChar, 10)
-                .Value = DbText(gender);
-
-            command.Parameters.Add(
-                "@workplace", SqlDbType.NVarChar, 150)
-                .Value = DbText(workplace);
-
-            command.Parameters.Add(
-                "@profession", SqlDbType.NVarChar, 100)
-                .Value = DbText(profession);
-        }
-
-        private object DbText(string? value)
-        {
-            return string.IsNullOrWhiteSpace(value)
-                ? DBNull.Value
-                : value.Trim();
-        }
-
-        public int DeleteReader(int readerId)
-        {
-            using SqlConnection connection =
-                new SqlConnection(connectionString);
-
-            connection.Open();
-
-            string query = @"
-        delete from [Читатели]
-        where [код_читателя] = @readerId
-          and not exists (
-              select 1 from [Движение]
-              where [код_читателя] = @readerId
-          )
-          and not exists (
-              select 1 from [Штраф]
-              where [код_читателя] = @readerId
-          )";
-
-            using SqlCommand command =
-                new SqlCommand(query, connection);
-
-            command.Parameters.Add("@readerId", SqlDbType.Int).Value =
-                readerId;
-
-            return command.ExecuteNonQuery();
-        }
-
+    // читателя с историей выдач или штрафов удалять нельзя
+    public int deletereader(int readerid)
+    {
+        const string query = @"
+    delete from [Читатели]
+    where [код_читателя] = @readerid
+      and not exists (
+          select 1 from [Движение]
+          where [код_читателя] = @readerid )
+      and not exists (
+          select 1 from [Штраф]
+          where [код_читателя] = @readerid )";
+        return Database.execute(query, Database.intparameter("@readerid", readerid));
     }
 }

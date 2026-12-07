@@ -1,642 +1,356 @@
-﻿using System;
 using System.Data;
-using System.Drawing;
-using System.Windows.Forms;
+using static LibraryHub.LibraryUi;
 
-namespace LibraryHub
+namespace LibraryHub;
+
+public partial class StockForm : UserControl
 {
-    public partial class StockForm : UserControl
+    private readonly StockRepository repository = new();
+
+    private readonly TabControl tabs = new();
+
+    private readonly TextBox searchbox = new()
     {
-        private readonly StockRepository repository = new();
+        PlaceholderText = "Название, автор или код книги"
+    };
 
-        private readonly TabControl tabs = new();
+    private readonly ComboBox shelffilter = new();
 
-        private readonly TextBox searchBox = new()
+    private readonly DataGridView bookstable = grid();
+    private readonly DataGridView stocktable = grid();
+
+    private readonly DataGridView shelvestable = grid();
+    private readonly DataGridView shelfbookstable = grid();
+
+    private readonly Label detailstitle = label("Выберите книгу");
+
+    private readonly Label consistencylabel = label("");
+
+    private readonly Label shelftitle = label("Выберите место хранения");
+
+    private readonly Button receivebutton = button("Поступление");
+
+    private readonly Button writeoffbutton = button("Списание");
+
+    private readonly Button transferbutton = button("Перемещение");
+
+    private readonly System.Windows.Forms.Timer searchtimer = new()
+    {
+        Interval = 250
+    };
+
+    private bool loading;
+    private bool stockconsistent;
+
+    public StockForm()
+    {
+        Dock = DockStyle.Fill;
+        TableLayoutPanel layout = LibraryUi.layout();
+        layout.Padding = new Padding(6);
+        Controls.Add(layout);
+        addrow(layout, label("Книжный фонд"));
+        tabs.Dock = DockStyle.Fill;
+        addrow(layout, tabs, SizeType.Percent, 100);
+        buildstockpage();
+        buildshelvespage();
+        searchtimer.Tick += searchtick;
+        tabs.SelectedIndexChanged += (s, e) => runstock(refreshdata);
+        Disposed += (s, e) => searchtimer.Dispose();
+        runstock(refreshdata);
+    }
+
+    private void buildstockpage()
+    {
+        TableLayoutPanel layout = tab(tabs, "Учёт фонда");
+        layout.Padding = new Padding(6);
+        TableLayoutPanel filters = new TableLayoutPanel
         {
-            PlaceholderText = "Название, автор или код книги"
+            Dock = DockStyle.Fill,
+            AutoSize = true,
+            ColumnCount = 2,
+            RowCount = 1
         };
+        filters.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 65));
+        filters.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 35));
+        searchbox.Dock = DockStyle.Fill;
+        shelffilter.Dock = DockStyle.Fill;
+        shelffilter.DropDownStyle = ComboBoxStyle.DropDownList;
+        filters.Controls.Add(searchbox, 0, 0);
+        filters.Controls.Add(shelffilter, 1, 0);
+        addrow(layout, filters);
+        addrow(layout, bar(receivebutton, writeoffbutton, transferbutton,
+            button("Обновить", (sender, e) => runstock(refreshdata))));
+        addrow(layout, label("Общий список книг"));
+        addrow(layout, bookstable, SizeType.Percent, 55);
+        addrow(layout, detailstitle);
+        addrow(layout, stocktable, SizeType.Percent, 45);
+        addrow(layout, consistencylabel);
+        searchbox.TextChanged += searchtextchanged;
+        shelffilter.SelectedIndexChanged += shelffilterchanged;
+        bookstable.SelectionChanged += bookselectionchanged;
+        stocktable.SelectionChanged += stockselectionchanged;
+        receivebutton.Click += (s, e) =>
+            runstock(() => openoperation(StockOperation.receive));
+        writeoffbutton.Click += (s, e) =>
+            runstock(() => openoperation(StockOperation.writeoff));
+        transferbutton.Click += (s, e) =>
+            runstock(() => openoperation(StockOperation.transfer));
+        updatebuttons();
+    }
 
-        private readonly ComboBox shelfFilter = new();
+    private void buildshelvespage()
+    {
+        TableLayoutPanel layout = tab(tabs, "Места хранения");
+        layout.Padding = new Padding(6);
+        addrow(layout, bar(button("Обновить", (sender, e) => runstock(refreshdata))));
+        addrow(layout, label("Список мест хранения"));
+        addrow(layout, shelvestable, SizeType.Percent, 40);
+        addrow(layout, shelftitle);
+        addrow(layout, shelfbookstable, SizeType.Percent, 60);
+        shelvestable.SelectionChanged += shelfselectionchanged;
+    }
 
-        private readonly DataGridView booksTable = CreateGrid();
-        private readonly DataGridView stockTable = CreateGrid();
+    private void searchtick(object? sender, EventArgs e)
+    {
+        searchtimer.Stop();
+        runstock(loadbooks);
+    }
 
-        private readonly DataGridView shelvesTable = CreateGrid();
-        private readonly DataGridView shelfBooksTable = CreateGrid();
+    private void searchtextchanged(object? sender, EventArgs e)
+    {
+        searchtimer.Stop();
+        searchtimer.Start();
+    }
 
-        private readonly Label detailsTitle = new()
+    private void shelffilterchanged(object? sender, EventArgs e)
+    {
+        if (!loading)
+            runstock(loadbooks);
+    }
+
+    private void bookselectionchanged(object? sender, EventArgs e)
+    {
+        if (!loading)
+            runstock(loadbookdetails);
+    }
+
+    private void stockselectionchanged(object? sender, EventArgs e)
+    {
+        if (!loading)
+            updatebuttons();
+    }
+
+    private void shelfselectionchanged(object? sender, EventArgs e)
+    {
+        if (!loading)
+            runstock(loadshelfdetails);
+    }
+
+    public void refreshdata()
+    {
+        searchtimer.Stop();
+        int oldfilter = shelffilter.SelectedValue is int id
+            ? id : 0;
+        int oldshelf = selectedid(shelvestable, "Код стеллажа");
+        loading = true;
+        try
         {
-            Text = "Выберите книгу",
-            AutoSize = true
-        };
-
-        private readonly Label consistencyLabel = new()
-        {
-            AutoSize = true
-        };
-
-        private readonly Label shelfTitle = new()
-        {
-            Text = "Выберите место хранения",
-            AutoSize = true
-        };
-
-        private readonly Button receiveButton = new()
-        {
-            Text = "Поступление",
-            AutoSize = true
-        };
-
-        private readonly Button writeOffButton = new()
-        {
-            Text = "Списание",
-            AutoSize = true
-        };
-
-        private readonly Button transferButton = new()
-        {
-            Text = "Перемещение",
-            AutoSize = true
-        };
-
-        private readonly System.Windows.Forms.Timer searchTimer = new()
-        {
-            Interval = 250
-        };
-
-        private bool loading;
-        private bool stockConsistent;
-
-        public StockForm()
-        {
-            Dock = DockStyle.Fill;
-
-            var layout = CreateLayout();
-
-            Controls.Add(layout);
-
-            AddRow(layout, new Label
-            {
-                Text = "Книжный фонд",
-                AutoSize = true,
-                Font = new Font("Segoe UI", 18, FontStyle.Bold)
-            });
-
-            tabs.Dock = DockStyle.Fill;
-
-            AddFillRow(layout, tabs);
-
-            BuildStockPage();
-            BuildShelvesPage();
-
-            searchTimer.Tick += (s, e) =>
-            {
-                searchTimer.Stop();
-                Run(LoadBooks);
-            };
-
-            tabs.SelectedIndexChanged +=
-                (s, e) => Run(RefreshData);
-
-            Disposed += (s, e) => searchTimer.Dispose();
-
-            Run(RefreshData);
+            DataTable shelves = repository.getshelves();
+            DataTable filterdata = shelves.Copy();
+            addall(filterdata, "Код стеллажа", "Стеллаж", "Все стеллажи");
+            shelffilter.DisplayMember = "Стеллаж";
+            shelffilter.ValueMember = "Код стеллажа";
+            shelffilter.DataSource = filterdata;
+            shelffilter.SelectedValue = oldfilter;
+            if (shelffilter.SelectedIndex < 0)
+                shelffilter.SelectedIndex = 0;
+            loadgrid(shelvestable, shelves);
+            selectrow(shelvestable, "Код стеллажа", oldshelf);
         }
-
-        private void BuildStockPage()
+        finally
         {
-            var page = new TabPage("Учёт фонда");
-            var layout = CreateLayout();
-
-            page.Controls.Add(layout);
-            tabs.TabPages.Add(page);
-
-            var filters = new TableLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                AutoSize = true,
-                ColumnCount = 2,
-                RowCount = 1
-            };
-
-            filters.ColumnStyles.Add(
-                new ColumnStyle(SizeType.Percent, 65));
-
-            filters.ColumnStyles.Add(
-                new ColumnStyle(SizeType.Percent, 35));
-
-            searchBox.Dock = DockStyle.Fill;
-
-            shelfFilter.Dock = DockStyle.Fill;
-            shelfFilter.DropDownStyle =
-                ComboBoxStyle.DropDownList;
-
-            filters.Controls.Add(searchBox, 0, 0);
-            filters.Controls.Add(shelfFilter, 1, 0);
-
-            AddRow(layout, filters);
-
-            AddRow(layout, Buttons(
-                receiveButton,
-                writeOffButton,
-                transferButton,
-                CreateButton("Обновить", RefreshData)));
-
-            AddRow(layout, new Label
-            {
-                Text = "Общий список книг",
-                AutoSize = true
-            });
-
-            AddFillRow(layout, booksTable, 55);
-
-            AddRow(layout, detailsTitle);
-
-            AddFillRow(layout, stockTable, 45);
-
-            AddRow(layout, consistencyLabel);
-
-            searchBox.TextChanged += (s, e) =>
-            {
-                searchTimer.Stop();
-                searchTimer.Start();
-            };
-
-            shelfFilter.SelectedIndexChanged += (s, e) =>
-            {
-                if (!loading)
-                    Run(LoadBooks);
-            };
-
-            booksTable.SelectionChanged += (s, e) =>
-            {
-                if (!loading)
-                    Run(LoadBookDetails);
-            };
-
-            stockTable.SelectionChanged += (s, e) =>
-            {
-                if (!loading)
-                    UpdateButtons();
-            };
-
-            receiveButton.Click += (s, e) =>
-                Run(() => OpenOperation(StockOperation.Receive));
-
-            writeOffButton.Click += (s, e) =>
-                Run(() => OpenOperation(StockOperation.WriteOff));
-
-            transferButton.Click += (s, e) =>
-                Run(() => OpenOperation(StockOperation.Transfer));
-
-            UpdateButtons();
+            loading = false;
         }
+        loadbooks();
+        loadshelfdetails();
+    }
 
-        private void BuildShelvesPage()
+    // после поиска сохраняем выбранную книгу, если она есть в списке
+    private void loadbooks()
+    {
+        int oldbook = selectedid(bookstable, "Код книги");
+        int shelfid = shelffilter.SelectedValue is int id
+            ? id : 0;
+        DataTable data = repository.getbooks(searchbox.Text, shelfid);
+        restoregrid(bookstable, data, "Код книги", oldbook);
+        loadbookdetails();
+    }
+
+    private void loadbookdetails()
+    {
+        int bookid = selectedid(bookstable, "Код книги");
+        int oldshelf = selectedid(stocktable, "Код стеллажа");
+        stockconsistent = false;
+        if (bookid == 0)
         {
-            var page = new TabPage("Места хранения");
-            var layout = CreateLayout();
-
-            page.Controls.Add(layout);
-            tabs.TabPages.Add(page);
-
-            AddRow(layout, Buttons(
-                CreateButton("Обновить", RefreshData)));
-
-            AddRow(layout, new Label
-            {
-                Text = "Список мест хранения",
-                AutoSize = true
-            });
-
-            AddFillRow(layout, shelvesTable, 40);
-
-            AddRow(layout, shelfTitle);
-
-            AddFillRow(layout, shelfBooksTable, 60);
-
-            shelvesTable.SelectionChanged += (s, e) =>
-            {
-                if (!loading)
-                    Run(LoadShelfDetails);
-            };
+            stocktable.DataSource = null;
+            detailstitle.Text = "Выберите книгу";
+            consistencylabel.Text = "";
+            updatebuttons();
+            return;
         }
-
-        public void RefreshData()
+        string bookname = selectedtext(bookstable, "Название книги");
+        detailstitle.Text = "Распределение экземпляров: " + bookname;
+        DataTable data = repository.getbookstock(bookid);
+        restoregrid(stocktable, data, "Код стеллажа", oldshelf);
+        int unassigned = repository.getunassignedloans(bookid);
+        stockconsistent = unassigned == 0 && selectedtext(bookstable, "Учёт") == "Согласовано";
+        foreach (DataRow row in data.Rows)
         {
-            searchTimer.Stop();
-
-            int oldFilter = shelfFilter.SelectedValue is int id
-                ? id : 0;
-
-            int oldShelf = SelectedId(
-                shelvesTable, "Код стеллажа");
-
-            loading = true;
-
-            try
-            {
-                DataTable shelves = repository.GetShelves();
-
-                DataTable filterData = shelves.Copy();
-
-                DataRow all = filterData.NewRow();
-
-                all["Код стеллажа"] = 0;
-                all["Стеллаж"] = "Все стеллажи";
-
-                filterData.Rows.InsertAt(all, 0);
-
-                shelfFilter.DisplayMember = "Стеллаж";
-                shelfFilter.ValueMember = "Код стеллажа";
-                shelfFilter.DataSource = filterData;
-
-                shelfFilter.SelectedValue = oldFilter;
-
-                if (shelfFilter.SelectedIndex < 0)
-                    shelfFilter.SelectedIndex = 0;
-
-                LoadGrid(shelvesTable, shelves);
-
-                SelectRow(
-                    shelvesTable, "Код стеллажа", oldShelf);
-            }
-            finally
-            {
-                loading = false;
-            }
-
-            LoadBooks();
-            LoadShelfDetails();
+            if (row["Учёт"].ToString() != "Согласовано")
+                stockconsistent = false;
         }
-
-        private void LoadBooks()
+        if (unassigned > 0)
         {
-            int oldBook = SelectedId(booksTable, "Код книги");
-
-            int shelfId = shelfFilter.SelectedValue is int id
-                ? id : 0;
-
-            DataTable data = repository.GetBooks(
-                searchBox.Text, shelfId);
-
-            loading = true;
-
-            try
-            {
-                LoadGrid(booksTable, data);
-
-                SelectRow(booksTable, "Код книги", oldBook);
-            }
-            finally
-            {
-                loading = false;
-            }
-
-            LoadBookDetails();
+            consistencylabel.Text = $"Активных выдач без стеллажа: {unassigned}. " +
+                "Списание и перемещение недоступны.";
         }
-
-        private void LoadBookDetails()
+        else if (!stockconsistent)
         {
-            int bookId = SelectedId(
-                booksTable, "Код книги");
+            consistencylabel.Text = "Обнаружено расхождение остатков " + "с активными выдачами.";
+        }
+        else
+        {
+            consistencylabel.Text = "Остатки согласованы с активными выдачами.";
+        }
+        updatebuttons();
+    }
 
-            int oldShelf = SelectedId(
-                stockTable, "Код стеллажа");
+    private void loadshelfdetails()
+    {
+        int shelfid = selectedid(shelvestable, "Код стеллажа");
+        if (shelfid == 0)
+        {
+            shelftitle.Text = "Выберите место хранения";
+            shelfbookstable.DataSource = null;
+            return;
+        }
+        shelftitle.Text = "Книги на стеллаже: " + selectedtext(shelvestable, "Стеллаж");
+        loadgrid(shelfbookstable, repository.getshelfbooks(shelfid));
+    }
 
-            stockConsistent = false;
+    private void openoperation(StockOperation operation)
+    {
+        int bookid = selectedid(bookstable, "Код книги");
+        if (bookid == 0)
+        {
+            MessageBox.Show("Выберите книгу.");
+            return;
+        }
+        string bookname = selectedtext(bookstable, "Название книги");
+        int shelfid = selectedid(stocktable, "Код стеллажа");
+        using StockOperationForm form = new StockOperationForm(operation, bookid, bookname, shelfid);
+        if (form.ShowDialog(this) == DialogResult.OK)
+        {
+            refreshdata();
+            MessageBox.Show("Операция успешно выполнена.", "LibraryHub", MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+        }
+    }
 
-            if (bookId == 0)
-            {
-                stockTable.DataSource = null;
-                detailsTitle.Text = "Выберите книгу";
-                consistencyLabel.Text = "";
-
-                UpdateButtons();
-                return;
-            }
-
-            string bookName = SelectedText(
-                booksTable, "Название книги");
-
-            detailsTitle.Text =
-                "Распределение экземпляров: " + bookName;
-
-            DataTable data = repository.GetBookStock(bookId);
-
-            loading = true;
-
-            try
-            {
-                LoadGrid(stockTable, data);
-
-                SelectRow(
-                    stockTable, "Код стеллажа", oldShelf);
-            }
-            finally
-            {
-                loading = false;
-            }
-
-            int unassigned = repository.GetUnassignedLoans(bookId);
-
-            stockConsistent =
-                unassigned == 0 &&
-                SelectedText(booksTable, "Учёт") == "Согласовано";
-
+    // списывать и перемещать можно только доступные экземпляры
+    private void updatebuttons()
+    {
+        bool bookselected = selectedid(bookstable, "Код книги") > 0;
+        bool hasavailable = false;
+        if (stocktable.DataSource is DataTable data)
+        {
             foreach (DataRow row in data.Rows)
             {
-                if (row["Учёт"].ToString() != "Согласовано")
-                    stockConsistent = false;
-            }
-
-            if (unassigned > 0)
-            {
-                consistencyLabel.Text =
-                    $"Активных выдач без стеллажа: {unassigned}. " +
-                    "Списание и перемещение недоступны.";
-            }
-            else if (!stockConsistent)
-            {
-                consistencyLabel.Text =
-                    "Обнаружено расхождение остатков " +
-                    "с активными выдачами.";
-            }
-            else
-            {
-                consistencyLabel.Text =
-                    "Остатки согласованы с активными выдачами.";
-            }
-
-            UpdateButtons();
-        }
-
-        private void LoadShelfDetails()
-        {
-            int shelfId = SelectedId(
-                shelvesTable, "Код стеллажа");
-
-            if (shelfId == 0)
-            {
-                shelfTitle.Text = "Выберите место хранения";
-                shelfBooksTable.DataSource = null;
-                return;
-            }
-
-            shelfTitle.Text =
-                "Книги на стеллаже: " +
-                SelectedText(shelvesTable, "Стеллаж");
-
-            LoadGrid(
-                shelfBooksTable,
-                repository.GetShelfBooks(shelfId));
-        }
-
-        private void OpenOperation(StockOperation operation)
-        {
-            int bookId = SelectedId(
-                booksTable, "Код книги");
-
-            if (bookId == 0)
-            {
-                MessageBox.Show("Выберите книгу.");
-                return;
-            }
-
-            string bookName = SelectedText(
-                booksTable, "Название книги");
-
-            int shelfId = SelectedId(
-                stockTable, "Код стеллажа");
-
-            using var form = new StockOperationForm(
-                operation, bookId, bookName, shelfId);
-
-            if (form.ShowDialog(this) == DialogResult.OK)
-            {
-                RefreshData();
-
-                MessageBox.Show(
-                    "Операция успешно выполнена.",
-                    "LibraryHub",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Information);
-            }
-        }
-
-        private void UpdateButtons()
-        {
-            bool bookSelected =
-                SelectedId(booksTable, "Код книги") > 0;
-
-            bool hasAvailable = false;
-
-            if (stockTable.DataSource is DataTable data)
-            {
-                foreach (DataRow row in data.Rows)
+                if (Convert.ToInt32(row["Доступно"]) > 0)
                 {
-                    if (Convert.ToInt32(row["Доступно"]) > 0)
-                    {
-                        hasAvailable = true;
-                        break;
-                    }
-                }
-            }
-
-            receiveButton.Enabled = bookSelected;
-
-            writeOffButton.Enabled =
-                bookSelected && hasAvailable && stockConsistent;
-
-            transferButton.Enabled =
-                bookSelected && hasAvailable && stockConsistent;
-        }
-
-        private static int SelectedId(
-            DataGridView grid, string column)
-        {
-            if (grid.SelectedRows.Count == 0 ||
-                !grid.Columns.Contains(column))
-            {
-                return 0;
-            }
-
-            return Convert.ToInt32(
-                grid.SelectedRows[0].Cells[column].Value);
-        }
-
-        private static string SelectedText(
-            DataGridView grid, string column)
-        {
-            if (grid.SelectedRows.Count == 0 ||
-                !grid.Columns.Contains(column))
-            {
-                return "";
-            }
-
-            return grid.SelectedRows[0]
-                .Cells[column].Value?.ToString() ?? "";
-        }
-
-        private static void SelectRow(
-            DataGridView grid,
-            string column,
-            int id)
-        {
-            grid.ClearSelection();
-
-            if (id == 0 || !grid.Columns.Contains(column))
-                return;
-
-            foreach (DataGridViewRow row in grid.Rows)
-            {
-                if (Convert.ToInt32(row.Cells[column].Value) == id)
-                {
-                    grid.CurrentCell = row.Cells[column];
-                    row.Selected = true;
+                    hasavailable = true;
                     break;
                 }
             }
         }
+        receivebutton.Enabled = bookselected;
+        writeoffbutton.Enabled = bookselected && hasavailable && stockconsistent;
+        transferbutton.Enabled = bookselected && hasavailable && stockconsistent;
+    }
 
-        private static DataGridView CreateGrid()
+    private static int selectedid(DataGridView grid, string column)
+    {
+        return Convert.ToInt32(selectedvalue(grid, column));
+    }
+
+    private static string selectedtext(DataGridView grid, string column)
+    {
+        return Convert.ToString(selectedvalue(grid, column)) ?? "";
+    }
+
+    private static object? selectedvalue(DataGridView grid, string column)
+    {
+        if (grid.SelectedRows.Count == 0 || !grid.Columns.Contains(column))
+            return null;
+        return grid.SelectedRows[0].Cells[column].Value;
+    }
+
+    private static void selectrow(DataGridView grid, string column, int id)
+    {
+        grid.ClearSelection();
+        if (id == 0 || !grid.Columns.Contains(column))
+            return;
+        foreach (DataGridViewRow row in grid.Rows)
         {
-            return new DataGridView
+            if (Convert.ToInt32(row.Cells[column].Value) == id)
             {
-                Dock = DockStyle.Fill,
-                ReadOnly = true,
-                AllowUserToAddRows = false,
-                AllowUserToDeleteRows = false,
-                AllowUserToResizeRows = false,
-                RowHeadersVisible = false,
-                MultiSelect = false,
-
-                SelectionMode =
-                    DataGridViewSelectionMode.FullRowSelect,
-
-                AutoSizeColumnsMode =
-                    DataGridViewAutoSizeColumnsMode.Fill
-            };
-        }
-
-        private static void LoadGrid(
-            DataGridView grid, DataTable data)
-        {
-            grid.DataSource = data;
-
-            foreach (DataGridViewColumn column in grid.Columns)
-            {
-                column.MinimumWidth = 65;
-                column.DefaultCellStyle.NullValue = "—";
-
-                if (column.Name == "Залог")
-                {
-                    column.HeaderText = "Залог, ₸";
-                    column.DefaultCellStyle.Format = "N2";
-                }
-
-                if (column.Name == "Название книги")
-                    column.FillWeight = 200;
-
-                if (column.Name == "Код книги" ||
-                    column.Name == "Код стеллажа")
-                {
-                    column.FillWeight = 60;
-                }
-            }
-
-            grid.ClearSelection();
-        }
-
-        private static TableLayoutPanel CreateLayout()
-        {
-            var layout = new TableLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                ColumnCount = 1,
-                RowCount = 0,
-                Padding = new Padding(6),
-                GrowStyle = TableLayoutPanelGrowStyle.AddRows
-            };
-
-            layout.ColumnStyles.Add(
-                new ColumnStyle(SizeType.Percent, 100));
-
-            return layout;
-        }
-
-        private static void AddRow(
-            TableLayoutPanel layout,
-            Control control)
-        {
-            int row = layout.RowCount++;
-
-            layout.RowStyles.Add(
-                new RowStyle(SizeType.AutoSize));
-
-            control.Dock = DockStyle.Fill;
-
-            layout.Controls.Add(control, 0, row);
-        }
-
-        private static void AddFillRow(
-            TableLayoutPanel layout,
-            Control control,
-            float percent = 100)
-        {
-            int row = layout.RowCount++;
-
-            layout.RowStyles.Add(
-                new RowStyle(SizeType.Percent, percent));
-
-            control.Dock = DockStyle.Fill;
-
-            layout.Controls.Add(control, 0, row);
-        }
-
-        private static FlowLayoutPanel Buttons(
-            params Control[] controls)
-        {
-            var panel = new FlowLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                AutoSize = true,
-                WrapContents = true
-            };
-
-            panel.Controls.AddRange(controls);
-
-            return panel;
-        }
-
-        private static Button CreateButton(
-            string text, Action action)
-        {
-            var button = new Button
-            {
-                Text = text,
-                AutoSize = true
-            };
-
-            button.Click += (s, e) => Run(action);
-
-            return button;
-        }
-
-        private static void Run(Action action)
-        {
-            try
-            {
-                action();
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(
-                    ex.Message,
-                    "LibraryHub",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Warning);
+                grid.CurrentCell = row.Cells[column];
+                row.Selected = true;
+                break;
             }
         }
+    }
+
+    // во время привязки таблицы не запускаем обработчики смены строки
+    private void restoregrid(DataGridView grid, DataTable data, string key, int id)
+    {
+        loading = true;
+        try
+        {
+            loadgrid(grid, data);
+            selectrow(grid, key, id);
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private static void loadgrid(DataGridView grid, DataTable data)
+    {
+        grid.DataSource = data;
+        foreach (DataGridViewColumn column in grid.Columns)
+        {
+            column.MinimumWidth = 65;
+            column.DefaultCellStyle.NullValue = "—";
+            if (column.Name == "Залог")
+            {
+                column.HeaderText = "Залог, ₸";
+                column.DefaultCellStyle.Format = "N2";
+            }
+            if (column.Name == "Название книги")
+                column.FillWeight = 200;
+            if (column.Name == "Код книги" || column.Name == "Код стеллажа")
+            {
+                column.FillWeight = 60;
+            }
+        }
+        grid.ClearSelection();
+    }
+
+    private static void runstock(Action action)
+    {
+        run(action, title: "LibraryHub");
     }
 }
