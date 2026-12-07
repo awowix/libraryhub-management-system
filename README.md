@@ -1,29 +1,38 @@
 # LibraryHub
 
-A desktop library management system built with C# and Windows Forms, integrated with Microsoft SQL Server.
+Десктопное приложение для работы с библиотекой,разработанное на C# с использованием Windows Forms и SQL Server
 
-## Tech Stack
+## Возможности
 
-- **Language:** C#
-- **Framework:** .NET 8
-- **UI:** Windows Forms
-- **Database:** Microsoft SQL Server
-- **Data Access:** Microsoft.Data.SqlClient
+- Управление каталогом книг и читателями.
+- Учёт книжного фонда и мест хранения.
+- Поступление, списание и перемещение книг.
+- Выдача и возврат книг.
+- Контроль просрочек и начисление штрафов.
+- Поиск и фильтрация данных.
+- Формирование отчётов и экспорт в Excel и PDF.
 
-## Features
+## Стек
 
-- Book catalog with search and sorting
-- Book and inventory management
-- Reader and librarian management
-- Lending and return tracking
-- SQL views and stored procedures
-- Data export to PDF and Excel
-- User authentication and role-based access
+- C#
+- .NET 8
+- Windows Forms
+- SQL Server 2025
+- T-SQL
+- Microsoft.Data.SqlClient
+- ClosedXML
+- PDFsharp / MigraDoc
 
-## Database
+## родмап
 
-Built around an existing SQL Server database (`biblioteka`) containing 11 related tables.
+- авторизация и регистрация
+- разграничение прав доступа
+- личные кабинеты читателей и библиотекарей
+- управление сотрудниками
+- бронирование книг
+- учёт оплаты штрафов
+- улучшение интерфейса
 
-## Status
+---
 
-Under active development. Features are being implemented incrementally.
+Проект разработан в рамках курсовой работы по СУБД.
