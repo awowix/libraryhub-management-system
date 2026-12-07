@@ -29,7 +29,11 @@ namespace LibraryHub
 
         private Button generatebutton = new Button();
         private Button resetbutton = new Button();
+        private Button excelbutton = new Button();
+        private Button pdfbutton = new Button();
 
+        private string reporttitle = "";
+        private string reportparameters = "";
         public ReportsForm()
         {
             Dock = DockStyle.Fill;
@@ -128,6 +132,16 @@ namespace LibraryHub
 
             buttons.Controls.Add(generatebutton);
             buttons.Controls.Add(resetbutton);
+            excelbutton.Text = "Экспорт в Excel";
+            excelbutton.Size = new Size(145, 32);
+            excelbutton.Enabled = false;
+
+            pdfbutton.Text = "Экспорт в PDF";
+            pdfbutton.Size = new Size(145, 32);
+            pdfbutton.Enabled = false;
+
+            buttons.Controls.Add(excelbutton);
+            buttons.Controls.Add(pdfbutton);
 
             layout.Controls.Add(buttons, 0, 2);
 
@@ -156,6 +170,7 @@ namespace LibraryHub
             layout.Controls.Add(resultlabel, 0, 4);
 
             // события
+
             reporttype.SelectedIndexChanged += (s, e) => updatefilters();
 
             generatebutton.Click += (s, e) => generatereport();
@@ -169,6 +184,9 @@ namespace LibraryHub
             shelf.SelectedIndexChanged += (s, e) => clearreport();
 
             year.ValueChanged += (s, e) => clearreport();
+            excelbutton.Click += (s, e) => exportreport(true);
+
+            pdfbutton.Click += (s, e) => exportreport(false);
         }
 
         // добавление поля с подписью
@@ -325,6 +343,11 @@ namespace LibraryHub
                 }
 
                 reporttable.DataSource = table;
+                reporttitle = reporttype.Text;
+                reportparameters = getparameters();
+
+                excelbutton.Enabled = table.Rows.Count > 0;
+                pdfbutton.Enabled = table.Rows.Count > 0;
 
                 // формат отображения дат и денежных сумм
                 foreach (DataGridViewColumn column in reporttable.Columns)
@@ -362,9 +385,111 @@ namespace LibraryHub
         private void clearreport()
         {
             reporttable.DataSource = null;
+
             resultlabel.Text = "Сформируйте отчёт";
+
+            excelbutton.Enabled = false;
+            pdfbutton.Enabled = false;
+
+            reporttitle = "";
+            reportparameters = "";
         }
 
+        // Параметры сформированного отчёта
+        private string getparameters()
+        {
+            string period =
+                $"Период: {datefrom.Value:dd.MM.yyyy} — " +
+                $"{dateto.Value:dd.MM.yyyy}";
+
+            switch (reporttype.SelectedIndex)
+            {
+                case 0:
+                case 2:
+                    return period +
+                        $"; Библиотекарь: {librarian.Text}";
+
+                case 1:
+                    return "Текущие просроченные выдачи";
+
+                case 3:
+                    return $"Стеллаж: {shelf.Text}";
+
+                case 4:
+                    return period;
+
+                case 5:
+                    return $"Год рождения: {year.Value}";
+
+                default:
+                    return "";
+            }
+        }
+
+        // Сохранение сформированного отчёта
+        private void exportreport(bool excel)
+        {
+            if (reporttable.DataSource is not DataTable table ||
+                table.Rows.Count == 0)
+            {
+                MessageBox.Show(
+                    "Сначала сформируйте отчёт.");
+
+                return;
+            }
+
+            using SaveFileDialog dialog = new SaveFileDialog();
+
+            dialog.Title = "Сохранение отчёта";
+
+            dialog.Filter = excel
+                ? "Excel (*.xlsx)|*.xlsx"
+                : "PDF (*.pdf)|*.pdf";
+
+            dialog.DefaultExt = excel ? "xlsx" : "pdf";
+            dialog.AddExtension = true;
+            dialog.OverwritePrompt = true;
+
+            dialog.FileName =
+                $"{reporttitle}_{DateTime.Now:yyyy-MM-dd}";
+
+            if (dialog.ShowDialog() != DialogResult.OK)
+                return;
+
+            try
+            {
+                if (excel)
+                {
+                    ReportExporter.ExportExcel(
+                        table,
+                        reporttitle,
+                        reportparameters,
+                        dialog.FileName);
+                }
+                else
+                {
+                    ReportExporter.ExportPdf(
+                        table,
+                        reporttitle,
+                        reportparameters,
+                        dialog.FileName);
+                }
+
+                MessageBox.Show(
+                    "Отчёт успешно сохранён.",
+                    "Экспорт",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    ex.Message,
+                    "Ошибка экспорта",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+            }
+        }
         // сброс параметров
         private void resetfilters()
         {
